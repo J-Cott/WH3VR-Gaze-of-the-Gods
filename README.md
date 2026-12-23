@@ -44,17 +44,17 @@ Windows may warn you because the installer is not signed: choose **More info > R
 
 6 different levels of VR for comfort and performance:
 
-    • Recommended - Full stereoscopic VR mode dual eyes every frame (3D looks the best and smoothest, requires a powerful GPU) **Ctrl + Spacebar**
+    1) Recommended - Full stereoscopic VR mode dual eyes every frame (3D looks the best and smoothest, requires a powerful GPU) **Ctrl + Spacebar**
  
-    • Virtual desktop mode, with updated controls **ctrl+ m**
+    2) Virtual desktop mode, with updated controls **ctrl+ m**
  
-    • Partial VR mode (like virtual desktop but with more controls available) - **Ctrl + f **
+    3) Partial VR mode (like virtual desktop but with more controls available) - **Ctrl + f **
  
-    •  VR mode flat (better performance)) **ctrl + z** toggles 3D eye modes
+    4)  VR mode flat (better performance)) **ctrl + z** toggles 3D eye modes
  
-    •   VR mode depth estimate (better performance, with some 3D depth)
+    5)   VR mode depth estimate (better performance, with some 3D depth)
  
-    •  VR mode dual eyes (worst performance, but better compatibility)
+    6)  VR mode dual eyes (worst performance, but better compatibility)
 
 
 <img width="960" height="820" alt="controls2" src="https://github.com/user-attachments/assets/8869d5a9-f949-4311-bbdc-77bf3008cec2" />
