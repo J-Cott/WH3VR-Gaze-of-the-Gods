@@ -29,6 +29,8 @@ So far it has only been tested on **one PC with a Quest 3 and Virtual Desktop**,
 2. **Close the game.** Unzip the download and run **WH3VR-Gaze-of-the-Gods-Setup.exe**.
 3. Check that it found your game folder, then choose **Install alpha**.
 4. In the game's graphics settings use DirectX 11 and turn HDR off.
+<img width="1237" height="1075" alt="image" src="https://github.com/user-attachments/assets/d2d946e2-128c-4525-8e96-3bbf0d4071d4" />
+
 
 Windows may warn you because the installer is not signed: choose **More info > Run anyway** if you are happy to. It downloads nothing and does not change the game's own files. All the source is on this page, and each release lists a SHA-256 checksum.
 
