@@ -1,0 +1,70 @@
+# WH3VR - Gaze of the Gods
+
+Play **Total War: WARHAMMER III** battles in VR, leaning over the battlefield like a god over a living tabletop.
+
+Look around with your head, fly over the armies, and give orders with a laser pointer. Drop to shoulder height behind any unit. Look at the ring of magic behind your hand to open its spells.
+
+**This is an early alpha, made by a fan.** It works in single-player battles. The campaign map stays on your monitor.
+
+## Download
+
+Get the newest **WH3VR-Gaze-of-the-Gods-...-win64.zip** from the [Releases page](../../releases).
+
+## What you need
+
+- Total War: WARHAMMER III on Steam, on 64-bit Windows
+- A PC VR headset with Touch-style controllers and an OpenXR runtime
+- [ReShade](https://reshade.me/) 6.8 or newer, **with full add-on support**
+- The [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Most gaming PCs have it already.
+- A strong PC. The game has to draw a full battle for VR.
+
+So far it has only been tested on **one PC with a Quest 3 and Virtual Desktop**, using Virtual Desktop's own OpenXR runtime (VDXR). Other headsets may work. Please [tell me](../../issues) how it goes.
+
+## Install
+
+1. **Install ReShade.** On [reshade.me](https://reshade.me/) choose the download *with full add-on support*. Run it, select Warhammer3.exe and choose DirectX 10/11/12. When it offers effect packages, keep the **standard effects**. The mod uses one of them to read the depth of the scene. You can leave every effect unticked in the game.
+2. **Close the game.** Unzip the download and run **WH3VR-Gaze-of-the-Gods-Setup.exe**.
+3. Check that it found your game folder, then choose **Install alpha**.
+4. In the game's graphics settings use DirectX 11 and turn HDR off.
+
+Windows may warn you because the installer is not signed: choose **More info > Run anyway** if you are happy to. It downloads nothing and does not change the game's own files. All the source is on this page, and each release lists a SHA-256 checksum.
+
+## Play
+
+1. Connect your headset. With Virtual Desktop, choose VDXR as the OpenXR runtime.
+2. Start a single-player custom battle and wait until you can deploy your units.
+3. Press **Ctrl + Space** on the keyboard, or hold the **left grip and click the left stick**. Do the same to leave VR.
+
+![Every button on both controllers](docs/controls.png)
+
+- **Fly** with the left stick. **Turn and change height** with the right stick.
+- **Select** with the right trigger. **Give orders** with the right grip or A.
+- **Y** opens the VR menu. The book icon shows the picture above. The camera icon has **Recenter** and the game's exit menu.
+- **Look at the blue ring** behind a hand to open its wheel: abilities on the left, magic on the right.
+- **Hold X and click a number** above the unit cards to make a unit group. Click the number to select it.
+- **Tap Menu** to show ranges and orders, and again to hide them.
+- **Left grip + Menu** drops you to shoulder height behind the selected unit.
+
+## If something is wrong
+
+- **It feels uncomfortable:** stop straight away with Ctrl + Space.
+- **Nothing happens on Ctrl + Space:** click on the game window first. Then check that ReShade opens in the game with the Home key and lists WH3VR under Add-ons.
+- **The world looks flat:** ReShade needs its Generic Depth add-on switched on and at least one effect file loaded.
+- **It stutters:** open Y > camera icon and lower **Eye output**, or lower the game's graphics settings.
+- **Edges flicker, or moving units look choppy:** press Ctrl + Alt + S to step through the three picture modes.
+
+The [full guide](GUIDE.md) covers every setting. To report a problem, open an [issue](../../issues) and say which headset, graphics card and version you have.
+
+## Before multiplayer
+
+**Do not use this in multiplayer.** Close the game, run Setup again and choose **Remove** first. The mod loads by itself and does not appear in the launcher's mod list.
+
+## For developers
+
+A Lua battle script moves the game camera, and a ReShade add-on in C++ builds the picture for both eyes and sends it to OpenXR. Build it with `build.ps1`. See the [guide](GUIDE.md#build-and-test), [change log](CHANGELOG.md) and [roadmap](ROADMAP.md).
+
+## Credits
+
+Built with [ReShade](https://github.com/crosire/reshade), [OpenXR](https://github.com/KhronosGroup/OpenXR-SDK) and [OpenVR](https://github.com/ValveSoftware/openvr). The Quest controller models are simplified from [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles). Much of the code was written with the help of Claude, an AI made by Anthropic.
+
+This is an unofficial, free fan project. It is not made or endorsed by Creative Assembly, SEGA or Games Workshop, and it contains none of the game's files. Total War, WARHAMMER and their logos belong to their owners.

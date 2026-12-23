@@ -1,0 +1,22 @@
+-- Host for the shipped battle script. One stdin line per game callback.
+-- Prints the camera position and target that the next draw should use.
+local clock=0
+os.clock=function() return clock end
+function ModLog(s) assert(not s:find("stopped"),s) end
+function v(x,y,z)
+    return {get_x=function()return x end,get_y=function()return y end,get_z=function()return z end}
+end
+local p,t=v(0,34,-6),v(0,20,34)
+local cam={enable_functionality=function() end,position=function() return p end,target=function() return t end,
+    move_to=function(self,pos,target) p,t=pos,target end}
+local tick
+bm={camera=function()return cam end,is_multiplayer=function()return false end,
+    repeat_real_callback=function(self,callback) tick=callback end}
+function bm:get_terrain_height(x,z) return 0 end
+dofile("../../mod/battlefield_vr.lua")
+for line in io.lines() do
+    clock=tonumber(line)
+    tick()
+    io.write(string.format("%.6f %.6f %.6f %.6f %.6f %.6f\n",p:get_x(),p:get_y(),p:get_z(),t:get_x(),t:get_y(),t:get_z()))
+    io.flush()
+end
