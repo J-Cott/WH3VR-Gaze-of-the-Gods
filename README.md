@@ -38,7 +38,8 @@ Windows may warn you because the installer is not signed: choose **More info > R
 2. Start a single-player custom battle and wait until you can deploy your units.
 3. Press **Ctrl + Space** on the keyboard, or hold the **left grip and click the left stick**. Do the same to leave VR.
 
-![Every button on both controllers](docs/controls.png)
+![Every button on both controllers]<img width="960" height="820" alt="controls2" src="https://github.com/user-attachments/assets/8869d5a9-f949-4311-bbdc-77bf3008cec2" />
+
 
 - **Fly** with the left stick. **Turn and change height** with the right stick.
 - **Select** with the right trigger. **Give orders** with the right grip or A.
