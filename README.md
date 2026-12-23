@@ -39,8 +39,18 @@ Windows may warn you because the installer is not signed: choose **More info > R
 1. Connect your headset. With Virtual Desktop, choose VDXR as the OpenXR runtime.
 2. Start a single-player custom battle and wait until you can deploy your units.
 3. Press **Ctrl + Space** on the keyboard, or hold the **left grip and click the left stick**. Do the same to leave VR.
+4. 
+**Features**
 
-![Every button on both controllers]<img width="960" height="820" alt="controls2" src="https://github.com/user-attachments/assets/8869d5a9-f949-4311-bbdc-77bf3008cec2" />
+6 different levels of VR for comfort and performance 
+Virtual desktop mode, with updated controls
+Partial VR mode (like virtual desktop but with more controls available) 
+VR mode flat (better performance))
+VR mode depth estimate (better performance, with some 3D depth)
+VR mode dual eyes (worst performance, but better compatibility)
+VR mode dual eyes every frame (3D looks the best and smoothest, requires a powerful GPU)
+
+<img width="960" height="820" alt="controls2" src="https://github.com/user-attachments/assets/8869d5a9-f949-4311-bbdc-77bf3008cec2" />
 
 
 - **Fly** with the left stick. **Turn and change height** with the right stick.
