@@ -22,12 +22,22 @@ float plateOutside(float2 p,bool shown) {
     return best-surface.y*.016;
 }
 float3 splitPanels(float3 scene,float2 flat) {
-    [branch] if(all(flat>=0) && all(flat<=1)) {
-        float inside=1-smoothstep(-2,0,plateOutside(flat,true));
+    // Find the panel shown here and the same place in the game's picture. In a
+    // battle both are equal. The campaign panels can be moved and sized.
+    float best=1e6;float2 at=flat;
+    [unroll] for(int i=0;i<8;i++) {
+        float4 s=shown[i],b=regions[i];
+        float2 d=max(s.xy-flat,flat-s.zw)*surface.xy;
+        float e=max(d.x,d.y);
+        if(e<best) {best=e;at=b.xy+(flat-s.xy)*(b.zw-b.xy)/(s.zw-s.xy);}
+    }
+    best-=surface.y*.016;
+    [branch] if(all(at>=0) && all(at<=1)) {
+        float inside=1-smoothstep(-2,0,best);
         [branch] if(inside>0) {
-            float3 full=toCode(liveImage.SampleLevel(linearClamp,flat,0).rgb);
-            float3 bare=toCode(cleanImage.SampleLevel(linearClamp,flat,0).rgb);
-            float cover=panelMask.SampleLevel(linearClamp,flat,0);
+            float3 full=toCode(liveImage.SampleLevel(linearClamp,at,0).rgb);
+            float3 bare=toCode(cleanImage.SampleLevel(linearClamp,at,0).rgb);
+            float cover=panelMask.SampleLevel(linearClamp,at,0);
             // Swap the battlefield seen through the interface for the one
             // that belongs behind it in this eye at this moment.
             float3 mixed=full+(1-cover)*(toCode(scene)-bare);

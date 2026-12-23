@@ -1,5 +1,5 @@
 -- Loaded by WH3 only in battle. The link carries numeric camera data only.
-ModLog("WH3VR - Gaze of the Gods 0.42.0 battle script loaded")
+ModLog("WH3VR - Gaze of the Gods 0.44.1 battle script loaded")
 if not bm then ModLog("WH3VR - Gaze of the Gods missing battle manager") return end
 if bm:is_multiplayer() then ModLog("WH3VR - Gaze of the Gods disabled in multiplayer") return end
 local folder = "BattlefieldVR/"
@@ -13,6 +13,7 @@ end
 local focus,action_id=nil,0
 local follow,follow_reply=nil,""
 local tap_id,tap_serial
+local desk={serial=0}
 local pending, retries = nil, 0
 local started = false
 local hud, floor_state = {}, nil
@@ -26,7 +27,7 @@ local function report(message)
     ModLog("WH3VR - Gaze of the Gods "..message)
     local f = io.open(folder.."session.log","a")
     if f then
-        f:write("Lua 0.42.0  "..message.."\n")
+        f:write("Lua 0.44.1  "..message.."\n")
         f:close()
     end
 end
@@ -1165,6 +1166,30 @@ local function finish_eye(now)
     -- The pose acknowledgement already contains both destinations. Do
     -- not advance the watchdog, repeat a click or overwrite a newer reply.
 end
+-- In Partial VR the game keeps its own camera, and its own double-click on a
+-- unit card. Fly to the unit only if the game did not react to it.
+local function desk_zoom(now)
+    if not desk.id or now<desk.at+.3 then return end
+    local id,from=desk.id,desk.from
+    desk.id=nil
+    if base then return end
+    local c=bm:camera()
+    local p,t=vec(c:position()),vec(c:target())
+    local _,moved=delta(p,from)
+    if moved>6 then report("Double-click on card "..id.." | the game moved the camera") return end
+    local pos=unit_at(id)
+    if not pos then report("Double-click on card "..id.." | no living unit") return end
+    local dx,dz=t[1]-p[1],t[3]-p[3]
+    local len=math.sqrt(dx*dx+dz*dz)
+    if len<.01 then dx,dz,len=0,1,1 end
+    local function ground(x,z) return bm.get_terrain_height and bm:get_terrain_height(x,z) or pos[2] end
+    local height=math.max(14,math.min(45,p[2]-ground(p[1],p[3])))
+    local back=height*1.7
+    local x,z=pos[1]-dx/len*back,pos[3]-dz/len*back
+    local y=math.max(ground(x,z)+10,math.max(pos[2],ground(pos[1],pos[3]))+height)
+    c:move_to(v(x,y,z),v(pos[1],pos[2]+2,pos[3]),.6,false,0,false)
+    report("Double-click on card "..id.." | camera sent to the unit")
+end
 local function tick()
     if not started then
         started=true
@@ -1181,6 +1206,10 @@ local function tick()
     -- A failed write is retried on the next tick without moving the camera twice.
     flush()
     ticks=ticks+1
+    if desk.id then
+        local ok,msg=pcall(desk_zoom,now)
+        if not ok then report("Card zoom unavailable "..tostring(msg)) end
+    end
     local f = io.open(folder.."pose.txt","r")
     if not f then misses=misses+1;finish_eye(now);return end
     local line = f:read("*l")
@@ -1248,6 +1277,7 @@ local function tick()
         if id~=session then
             release()
             session,seen,last=id,now,seq
+            desk.serial,desk.id=0,nil
             processed,ticks,misses,extra_eyes=0,0,0,0
             reply(id,seq,1)
             report("Camera handshake acknowledged")
@@ -1257,6 +1287,13 @@ local function tick()
     -- The desktop (3), scroll controls (4) and fixed screen (5) all
     -- leave camera placement to the game.
     if (mode==3 or mode==4 or mode==5) and session==id and seq>last and not base then
+        if #a>=24 and a[12]>desk.serial then
+            desk.serial=a[12]
+            if a[22]==-2 and a[13]>=0 and a[14]>=0 then
+                local ok,card=pcall(card_at,a[13],a[14])
+                if ok and card then desk.id,desk.at,desk.from=card,now,vec(bm:camera():position()) end
+            end
+        end
         reserve_pitch(mode==5)
         scroll_controls(mode==4)
         last,seen=seq,now

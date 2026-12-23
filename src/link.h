@@ -77,7 +77,15 @@ struct Link {
     }
     void closeFiles() {shut(poseFile);shut(replyFile);}
     struct EyeRecord {int rig=0,side=0;V pos{};};
-    struct Reply {EyeRecord current{},prior{},older{},oldest{};int status=0,number=0,processed=0,ticks=0,misses=0,extra=0; float error=-1,dot=-1;SpellMap spells,abilities;UnitInfo info,tip;float barFade=1;bool menu=false;int ui=-1,groups=-1;bool groupsRead=false,chosen=false;Radar radar;int followId=0,followState=0,click=0,result=0;float terrain=0;HudRects panels{};CardRect bar{},army{};V observed{},base{},destination{};bool hasDestination=false;int moved=-1;};
+    struct Reply {EyeRecord current{},prior{},older{},oldest{};int status=0,number=0,processed=0,ticks=0,misses=0,extra=0; float error=-1,dot=-1;SpellMap spells,abilities;UnitInfo info,tip;float barFade=1;bool menu=false;int ui=-1,groups=-1;bool groupsRead=false,chosen=false;Radar radar;int followId=0,followState=0,click=0,result=0;float terrain=0;HudRects panels{};CardRect bar{},army{};V observed{},base{},destination{};bool hasDestination=false;int moved=-1;
+        // Campaign map: height above which the camera started, its lowest
+        // height here, and the places of the interface.
+        bool campaign=false,flat=false,hasHeight=false,hasHud=false;
+        float height=0,floor=0;
+        HudRegions hud;
+    };
+    // Campaign: the camera of the last image that was recognised.
+    EyeRecord drawn{};
     void log(const char* fmt,...) const {
         if(folder.empty()) return;
         // Lua appends to the same log, so never deny other writers.
@@ -128,10 +136,12 @@ struct Link {
         auto pos=p.pos,dir=p.axes.forward;
         ++seq;
         char probe[64]{};
-        if(terrainAspect>0 && !s.overview && s.controls.laser.range==3 &&
+        if(s.campaign) {
+            if(mode==2) snprintf(probe,sizeof probe," %d %d %.6f",drawn.rig,drawn.side,drawn.pos.y);
+        } else if(terrainAspect>0 && !s.overview && s.controls.laser.range==3 &&
            pointer.x>=0 && pointer.x<1 && pointer.y>=0 && pointer.y<1) {
             // Camera-local right and up slopes per metre of forward travel.
-            float slope=std::tan(s.fov*.00872664626f)/(s.vertical?1.f:terrainAspect);
+            float slope=halfTan(s.fov)/(s.vertical?1.f:terrainAspect);
             int bytes=snprintf(probe,sizeof probe," %.6f %.6f %d",
                                (2*pointer.x-1)*slope*terrainAspect,(1-2*pointer.y)*slope,s.scale);
             if(bytes<=0 || bytes>=sizeof probe) probe[0]=0;
@@ -252,6 +262,12 @@ struct Link {
             if(auto data=strstr(reply," M ")) r.radar.parse(data);
             if(auto data=strstr(reply," H ")) r.tip.parseTip(data);
             r.menu=strstr(reply," GAMEMENU")!=nullptr;
+            r.campaign=strstr(reply," CAMPAIGN")!=nullptr;
+            r.flat=strstr(reply," FLAT")!=nullptr;
+            if(auto data=strstr(reply," CAMP "))
+                r.hasHeight=sscanf_s(data," CAMP %f %f",&r.height,&r.floor)==2 &&
+                    std::abs(r.height)<1000 && std::abs(r.floor)<1000;
+            if(auto data=strstr(reply," HUD ")) r.hasHud=r.hud.parse(data);
             if(auto data=strstr(reply," UI ")) {
                 int shown=0;
                 if(sscanf_s(data," UI %d",&shown)==1 && (shown==0 || shown==1)) r.ui=shown;

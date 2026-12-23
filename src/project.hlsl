@@ -8,6 +8,7 @@ cbuffer Camera : register(b0) {
     float4 sideTools[5];
     float4 live, regions[8], previous[8];
     float4 tip;
+    float4 layout, shown[8];
     float4 groups, groupState;
 };
 Texture2D<float> digits : register(t13);
@@ -209,7 +210,20 @@ float3 pointerAt(float3 col,float2 uv) {
     float ring=abs(r-.68);
     float arm=max(min(abs(p.x),abs(p.y)),abs(r-.90)-.19);
     float mark=min(min(ring,arm),r);
-    float3 ink=cursor.w>1.5?float3(1,.26,.06):(cursor.w>.5?float3(.05,1,.73):float3(1,.87,.22));
+    float button=fmod(cursor.w,10);
+    float3 ink=button>1.5?float3(1,.26,.06):(button>.5?float3(.05,1,.73):float3(1,.87,.22));
+    // On the flat screen the tens hold Shift, Alt or Ctrl, in the colours of
+    // the ring that the laser has in full VR.
+    [branch] if(panel.x<0) {
+        float key=floor(cursor.w/10);
+        float3 tone=key>2.5?float3(.06,.54,1):key>1.5?float3(.025,1,.065):float3(1,.66,.02);
+        if(button<.5) ink=key>.5?tone:float3(1,.95,.84);
+        if(key>.5) {
+            float band=abs(r-1.34);
+            col=lerp(col,float3(.003,.006,.012),1-smoothstep(.20,.26,band));
+            col=lerp(col,tone,1-smoothstep(.10,.15,band));
+        }
+    }
     col=lerp(col,float3(.003,.006,.012),1-smoothstep(.145,.21,mark));
     return lerp(col,ink,1-smoothstep(.04,.102,mark));
 }
@@ -438,7 +452,7 @@ float4 PS(Vertex v) : SV_Target {
     // One perspective transform across the whole scene. A tilted frustum may
     // still overrun a corner. Use a subdued, blurred margin only outside it.
     float outside=max(abs(ndc.x),abs(ndc.y))-1;
-    float2 flat=.5+float2(.5,-.5)*(view-float2(0,coverage.z))/coverage.xy;
+    float2 flat=.5+float2(.5,-.5)*(view-float2(0,coverage.z))/(coverage.xy*layout.x);
     // Clamping the final terrain or HUD scanline stretches it into a
     // brown ribbon. Fade the lower seam and never extend that row.
     const float3 margin=float3(.003,.004,.006);

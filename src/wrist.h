@@ -14,7 +14,7 @@ inline bool configure(Controls& c,Command command) {
         case Command::HeadSmooth:c.headSmooth=(c.headSmooth+1)%6;break;
         case Command::AimSmooth:c.aimSmooth=(c.aimSmooth+1)%6;break;
         case Command::LockCards:c.locked=!c.locked;break;
-        case Command::ResetCards:c.hud={};c.locked=true;break;
+        case Command::ResetCards:c.resetPanels();c.locked=true;break;
         case Command::FadeBar:c.fadeBar=!c.fadeBar;break;
         case Command::AutoStart:c.autoStart=!c.autoStart;break;
         case Command::Cursor:c.touch=!c.touch;break;
@@ -44,7 +44,7 @@ inline bool configure(Controls& c,Command command) {
         case Command::Modifier:c.modifier=c.modifier==Controls::Grip?Controls::None:Controls::Grip;break;
         case Command::Restore:{
             Controls defaults;
-            defaults.laser=c.laser;defaults.hud=c.hud;defaults.locked=c.locked;
+            defaults.laser=c.laser;defaults.hud=c.hud;defaults.away=c.away;defaults.map=c.map;defaults.locked=c.locked;
             defaults.fadeBar=c.fadeBar;defaults.autoStart=c.autoStart;
             defaults.headSmooth=c.headSmooth;defaults.aimSmooth=c.aimSmooth;c=defaults;break;
         }

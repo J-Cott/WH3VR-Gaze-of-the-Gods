@@ -1,5 +1,21 @@
 # What changed
 
+## 0.44.1
+
+Version 0.44.1 makes the campaign map smoother. The script looked for the interface panels with a slow search about 25 times a second, which held up the game for 5 to 15 milliseconds each time. It now remembers them.
+
+## 0.44.0
+
+Version 0.44.0 lets you arrange the interface on the campaign map. The army panel, info panel, end turn button, missions, treasury bar and minimap each have the same handle as the battle panels: click the padlock, drag the striped handle, and use minus and plus for the size. The places are saved separately from those in battle, and **Y > Options > Reset HUD** puts them back. They now start closer to the middle of the view.
+
+The 3D view on the campaign map no longer drops out for a moment near hills and mountains. The game measures its camera height from the ground in view, so the script now learns that ground as you look around. Turning your head no longer lifts or lowers the camera on uneven land.
+
+In Partial VR on the flat screen (**Ctrl + Alt + F**), a double-click on a unit card moves the camera to the unit again. Both clicks now land on the same spot even if the laser trembles. The cursor also changes colour with the order keys: gold for Shift, green for Alt and blue for Ctrl, with a ring around it.
+
+## 0.43.0
+
+Version 0.43.0 adds the campaign map, as a first version. Start VR on the map of a single-player campaign with **Ctrl + Space** or left grip + left stick click. Both eyes get their own view, as in Paired battles. The sticks fly, turn and change height, and flying is faster from higher up. The right trigger clicks, and the right grip or A gives the right click that sends an army. The interface is drawn a little smaller so that its corners are in view. Hold the right stick in for the whole screen, flat. Diplomacy, technology, the screen before a battle and other full screens appear flat by themselves, and so do cutscenes. A click that makes the game jump to another place takes you there. The campaign camera has a fixed field of view and cannot look above the horizon. The unit camera, wrist wheels and panel handles are for battles only. Add CampaignScale to the [VR] section of settings.ini to change the size of the map (8 is the default, a higher number makes the map smaller).
+
 ## 0.42.0
 
 Version 0.42.0 adds a small ring of drifting blue magic behind each controller. It shows that hand's wheel small and see-through. Look at the ring to open the wheel: abilities on the left, magic on the right. Raising a hand no longer opens it by itself. The **Menu button** now holds down WH3's Space bar to show ranges and orders. A short tap keeps it on until the next tap. **Left grip + Menu** starts and ends the unit camera, because pressing both sticks shows the frame rate in Virtual Desktop. WH3's exit menu is under **Y > camera icon > Game menu**, and the Menu button closes it. The overcast button and the page arrows on the wheels can be clicked. Depth stereo keeps the interface still, so the unit group numbers stay in line with the cards in both eyes.

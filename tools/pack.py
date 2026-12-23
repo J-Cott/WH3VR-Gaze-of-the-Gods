@@ -12,6 +12,7 @@ if __name__ == "__main__":
     (root / "build").mkdir(exist_ok=True)
     entries = [
         (b"script\\battle\\mod\\battlefield_vr.lua", (root / "mod/battlefield_vr.lua").read_bytes()),
+        (b"script\\campaign\\mod\\battlefield_vr_campaign.lua", (root / "mod/battlefield_vr_campaign.lua").read_bytes()),
         (b"script\\frontend\\mod\\battlefield_vr_frontend.lua", (root / "mod/battlefield_vr_frontend.lua").read_bytes()),
     ]
     (root / "build/BattlefieldVR.pack").write_bytes(pack(entries))

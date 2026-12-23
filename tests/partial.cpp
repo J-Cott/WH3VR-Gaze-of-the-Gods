@@ -147,6 +147,24 @@ void testPartial(ID3D11Device* device,ID3D11DeviceContext* ctx) {
         a.release(m);a={};m={};
         puts("PASS  Flat Touch sticks independently strafe, turn and lift with ray drag and tracking loss");
     }
+    {
+        // Two quick pulls with a trembling laser land on one pixel, as the
+        // game's double-click needs. A drag and a later click move freely.
+        Wrist w;w.aimValid=true;Pointer hit{.40f,.90f};
+        auto drive=[&](bool press,float x,float y,int frames=1) {hit={x,y};w.select=press;for(int i=0;i<frames;i++) a.tick(m,screenPad(w),layout,.011f,0,&hit);};
+        drive(false,.40f,.90f,3);
+        drive(true,.40f,.90f);assert(m.button==1 && m.position.x==.40f);
+        drive(true,.406f,.908f,6);assert(m.position.x==.40f && m.position.y==.90f);
+        drive(false,.407f,.905f,8);assert(!m.button && m.position.x==.407f);
+        drive(true,.408f,.893f);assert(m.button==1 && m.position.x==.40f && m.position.y==.90f);
+        drive(false,.41f,.89f,70);assert(!m.button);
+        drive(true,.41f,.89f);assert(m.position.x==.41f && m.button==1);
+        drive(true,.50f,.70f);assert(m.position.x==.50f);drive(true,.501f,.70f);assert(m.position.x==.501f);
+        drive(false,.6f,.6f,2);drive(true,.7f,.5f);assert(m.position.x==.7f);
+        drive(true,.702f,.5f,40);assert(m.position.x==.702f);
+        a.release(m);a={};m={};
+        puts("PASS  Partial VR double-click lands on one pixel, drags and separate clicks stay free");
+    }
     auto tick=[&](int head=0) {a.tick(m,p,layout,.02f,head);};
     auto rest=[&]() {p={};tick();tick();};
     p.sThumbLY=32767;tick();assert(!a.armed && !m.keys['W']);

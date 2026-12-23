@@ -1,6 +1,6 @@
 # WH3VR - Gaze of the Gods feature ideas
 
-The 0.42.0 alpha keeps the Lua battle cameras for Paired, rebuilds the undrawn eye on every game frame and measures complete pairs submitted to OpenXR over five seconds. Check panel edges during turns and compare performance with the native desktop. Draw rotation starts off after reports of artifacts. Check the saved layout, targeting and return to desktop before release.
+The 0.44.1 alpha keeps the Lua battle cameras for Paired, rebuilds the undrawn eye on every game frame and measures complete pairs submitted to OpenXR over five seconds. Check panel edges during turns and compare performance with the native desktop. Draw rotation starts off after reports of artifacts. Check the saved layout, targeting and return to desktop before release.
 
 | Idea | First playable test |
 | --- | --- |
@@ -17,7 +17,7 @@ The 0.42.0 alpha keeps the Lua battle cameras for Paired, rebuilds the undrawn e
 
 Compare card selection with the mouse and Touch. Confirm the order position and drag direction in deployment. Check spell targets on different HUD scales. Keep controller work independent of the two-eye rendering investigation.
 
-## Playtest checklist for 0.42.0
+## Playtest checklist for 0.44.1
 
 - [ ] Compare both eyes every frame with alternating eyes in a busy battle (Ctrl + Alt + S). Record Stereo delivery, Both eyes and Setup detail.
 - [ ] Check banners, smoke, spells and flying units for shimmer during slow head movement.

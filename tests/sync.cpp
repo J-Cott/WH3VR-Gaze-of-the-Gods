@@ -2,6 +2,7 @@
 // The scene has terrain, blocks at several distances, a fast mover and a
 // banner without depth. The production matrix reader and matcher drive it.
 #define _CRT_SECURE_NO_WARNINGS
+#include "hand.h"
 #include "battle.h"
 // Camera commands and draws drift against each other in a busy battle. Replay
 // repeats, skips, late replies, travel and terrain lift through both matchers.
@@ -416,6 +417,51 @@ static void layers(bool save) {
         if(run==2) {
             assert(found==1 && tap.locked && tap.skip()==1);chosen=tap.skip();
             printf("Interface layer | found after %d full-screen tint | battlefield unchanged %.0f%% | panels painted %.0f%%\n",chosen,tap.same*100,tap.different*100);
+            {
+                // The campaign map shows a panel somewhere else. It must appear
+                // there, leave bare ground behind, and be clickable there.
+                HudRegions away=hud;for(int& g:away.group) g=6;
+                away.group[2]=1;HudLayout l{};l[1]={-150,-240,100};
+                auto shownAt=away.arrange(l)[1];assert(shownAt.valid());
+                HudRegions kept[2];
+                for(int i=0;i<2;i++) {kept[i]=r.frames[i].baked;r.frames[i].baked=away;}
+                r.currentHud=away;
+                const float t=calibration(cfg),ty=t,tx=t*r.frames[0].aspect;
+                auto pixel=[&](float u,float v,int& x,int& y) {
+                    const auto& e=views[0].fov;
+                    float ex=(2*u-1)*tx,ey=(1-2*v)*ty+.02f*cfg.hudLift*ty;
+                    x=int((ex-std::tan(e.angleLeft))/(std::tan(e.angleRight)-std::tan(e.angleLeft))*b.EW);
+                    y=int((std::tan(e.angleUp)-ey)/(std::tan(e.angleUp)-std::tan(e.angleDown))*b.EH);
+                };
+                const float cu=hud.boxes[2].x+hud.boxes[2].w*.5f,cv=hud.boxes[2].y+hud.boxes[2].h*.5f;
+                for(int i=0;i<2;i++) {
+                    r.eyeOffset[i]=vec(views[i].pose.position)-mid.pos;
+                    r.project(r.frames[i],b.out.Get(),b.EW,b.EH,views[i],cfg,i);
+                    auto moved=b.pixels(save?"build/layer-moved.ppm":nullptr);
+                    const auto &whole=shots[2][i][frames-1],&ground=shots[0][i][frames-1];
+                    assert(r.hudMoved);
+                    int x0,y0,x1,y1;pixel(cu,cv,x0,y0);pixel(cu-.15f,cv-.24f,x1,y1);
+                    double here=0,behind=0,before=0;int n=0;
+                    for(int dy=-12;dy<=12;dy++) for(int dx=-12;dx<=12;dx++) for(int c=0;c<3;c++) {
+                        auto at=[&](const std::vector<BYTE>& v,int x,int y) {return int(v[3*((y+dy)*b.EW+x+dx)+c]);};
+                        here+=std::abs(at(moved,x1,y1)-at(whole,x0,y0));
+                        behind+=std::abs(at(moved,x0,y0)-at(ground,x0,y0));before+=std::abs(at(whole,x0,y0)-at(ground,x0,y0));++n;
+                    }
+                    printf("Moved panel, eye %d | differs from its original %.1f | ground left behind %.1f, under the panel before %.1f\n",i,here/n,behind/n,before/n);
+                    assert(here/n<12 && behind/n<4 && before/n>25);
+                }
+                // The laser at the shown place reaches the game's own pixel.
+                auto physical=tilt(mid.axes,stereoRoll(views));
+                auto aim=[&](float u,float v) {
+                    V ray=physical.forward+physical.right*((2*u-1)*tx)+physical.up*((1-2*v)*ty+.02f*cfg.hudLift*ty);
+                    return pointAt(r.frames[0],views,cfg,rig.yaw,mid.pos,ray.unit(),&r);
+                };
+                auto click=aim(cu-.15f,cv-.24f);assert(std::abs(click.x-cu)<.003f && std::abs(click.y-cv)<.003f);
+                click=aim(cu-.15f+.05f,cv-.24f);assert(std::abs(click.x-cu-.05f)<.003f);
+                assert(aim(.1f,.2f).x>=0);
+                for(int i=0;i<2;i++) r.frames[i].baked=kept[i];
+                r.currentHud=hud;r.hudMoved=false;
+            }
             // Where each kind of pixel lands in the eye.
             r.sync.active=false;r.hudCapture=nullptr;r.liveImage=classRead;
             for(int i=0;i<2;i++) {

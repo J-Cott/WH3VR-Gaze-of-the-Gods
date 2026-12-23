@@ -1,6 +1,19 @@
-# WH3VR - Gaze of the Gods 0.42.0 | Quest playtest
+# WH3VR - Gaze of the Gods 0.44.1 | Quest playtest
 
 Use a small single-player custom battle. Follow the installation and camera checks in GUIDE.md first. Leave the battle in deployment. Stop if you feel uncomfortable. Press **Ctrl + Space** to leave VR before exiting the battle. Use **Remove** in Setup before multiplayer.
+
+## Campaign map
+
+1. Load a single-player campaign save without unsaved progress. Put the headset on, click the game and press Ctrl + Space on the map. The map should appear in stereo within a few seconds. Look around slowly. The ground should not rise or sink as you turn your head.
+2. Fly with the left stick. Turn and change height with the right stick. Go down to an army and back up.
+3. Point at an army and pull the right trigger. Point at open ground, then hold and release the right grip or A to move it. Point at a settlement and select it.
+4. Point at the end turn button and the panels at the bottom. The laser should land where you aim. Hold the right stick in for the flat screen and compare.
+5. Open diplomacy and technology, then close them. Each should appear flat and the map should return in stereo.
+6. Click the padlock near a panel. Drag the end turn button and the minimap closer by their striped handles, click both in their new places, then lock the panels again. Restart VR and check that they stayed.
+7. Fly over mountains and turn your head slowly. The 3D view should not drop out and the camera should not bob.
+8. In a battle press Ctrl + Alt + F. Double-click a unit card. The camera should fly to the unit. Hold the left trigger, then add the left grip, then hold X: the cursor should turn gold, green and blue.
+9. Leave VR with Ctrl + Space. The normal campaign camera should work as before.
+10. Send session.log if anything is off. Lines that begin with Campaign show what the game's camera did.
 
 ## Steady unit edges
 

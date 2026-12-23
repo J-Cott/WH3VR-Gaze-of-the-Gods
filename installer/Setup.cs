@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyTitle("WH3VR - Gaze of the Gods Setup")]
 [assembly: AssemblyProduct("WH3VR - Gaze of the Gods")]
 [assembly: AssemblyDescription("Experimental OpenXR battle camera for Total War WARHAMMER III")]
-[assembly: AssemblyVersion("0.42.0.0")]
+[assembly: AssemblyVersion("0.44.1.0")]
 
 internal sealed class Setup : Form {
     static Color bg=Color.FromArgb(20,25,30), panel=Color.FromArgb(34,41,48),
@@ -69,7 +69,7 @@ internal sealed class Setup : Form {
             xr.ForeColor=runtime.Length==0?gold:green;
             mod.Text=addon&&pack?"Installed":upgrade?"Update available":any?"Check version":"Ready to install";
             mod.ForeColor=addon&&pack?green:muted;
-            install.Text=addon&&pack?"Verify / repair":upgrade?"Update to 0.42.0":"Install alpha";
+            install.Text=addon&&pack?"Verify / repair":upgrade?"Update to 0.44.1":"Install alpha";
             install.Enabled=true;
             remove.Enabled=any&&!upgrade;
             play.Enabled=addon&&pack;

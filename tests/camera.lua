@@ -20,7 +20,7 @@ local cam={
     position=function() return p end,
     target=function() return t end,
     move_to=function(self,pos,target,time,linear,fov,queue)
-        assert((time==0 or (blending and linear and math.abs(time-.04)<.00001)) and not queue)
+        assert((time==0 or (time==.6 and not linear and fov==0) or (blending and linear and math.abs(time-.04)<.00001)) and not queue)
         lastDuration=time
         if arg[1]=="link" and pos:get_x()==58 and fov==85 then reached=true end
         requested=fov
@@ -317,6 +317,38 @@ do
     assert(p:get_x()==10)
     send("12 40 0 0 0 0 0 0 0 105 1 0")
     print("PASS  Touch pair with recorded drift, triple tap, changing cards, missed actions and dead units")
+end
+do
+    -- Partial VR. The game flies to a double-clicked card by itself. If it did
+    -- not, the script does, once, and never for a dead unit or empty space.
+    living=15
+    card.Position=function() return 1000,250 end
+    card.Id=function() return "54" end
+    unit.position=function() return v(400,2,500) end
+    p,t=v(10,40,20),v(10,0,50)
+    clock=50
+    local seq=1
+    send("77 1 1 0 0 0 0 0 0 105 1 0 -1 -1 -1 -1 0 0 0 0 0 0 0 0 0 0 11 1")
+    local function beat(serial,x,y)
+        seq=seq+1
+        send(string.format("77 %d 5 0 0 0 0 0 0 105 1 %d %.4f %.4f 0 0 0 10 0 100 3 -2 0 0 0 0 11 %d",seq,serial,x,y,seq))
+    end
+    local before=moves
+    beat(1,.516,.209)
+    clock=50.2 tick() assert(moves==before)
+    clock=50.4 tick() assert(moves==before+1 and math.abs(p:get_x()-400)<90 and math.abs(p:get_z()-500)<90 and t:get_x()==400 and t:get_z()==500)
+    clock=50.9 beat(1,.516,.209) clock=51.5 tick() assert(moves==before+1)
+    p,t=v(10,40,20),v(10,0,50)
+    clock=52 beat(2,.516,.209) p=v(60,30,80) clock=52.5 beat(2,.516,.209) assert(moves==before+1)
+    p=v(10,40,20)
+    clock=53 beat(3,.1,.1) clock=53.5 beat(3,.1,.1) assert(moves==before+1)
+    living=0
+    clock=54 beat(4,.516,.209) clock=54.5 beat(4,.516,.209) assert(moves==before+1)
+    living=15
+    send("77 90 0 0 0 0 0 0 0 105 1 90")
+    clock=0
+    p,t=v(10,40,20),v(10,0,50)
+    print("PASS  Partial VR double-click on a unit card, by the game or by the script")
 end
 local ui={}
 for _,name in ipairs({"battle_orders","porthole_parent","winds_of_magic","info_panel_parent","army_ability_container","BOP_frame","radar_holder"}) do

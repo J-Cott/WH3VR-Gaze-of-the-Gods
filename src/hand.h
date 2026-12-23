@@ -4,7 +4,7 @@
 namespace bvr {
 // Project a controller ray onto the centre view at the selected range. Match the
 // camera crop in PS before eye-specific disparity, including the F10 panel.
-inline Pointer pointAt(const Frame& frame,const XrView* eyes,Settings cfg,float yaw,V start,V direction,const Renderer* hud=nullptr) {
+inline Pointer pointAt(const Frame& frame,const XrView* eyes,Settings cfg,float yaw,V start,V direction,const Renderer* hud=nullptr,Pointer* onFlat=nullptr) {
     if(!frame.valid || frame.aspect<=0) return {};
     Pose viewer=centre(eyes);
     auto physical=tilt(viewer.axes,stereoRoll(eyes));
@@ -26,16 +26,26 @@ inline Pointer pointAt(const Frame& frame,const XrView* eyes,Settings cfg,float 
         float side=std::max(0.f,std::abs(x)-.45f);
         x+=std::copysign(side*side*.015f*cfg.sideFit,x);
         if(hud && cfg.liveHud && cfg.paired()) {
-            Pointer pos{.5f+.5f*x/(vertical*frame.aspect),.5f-.5f*(y/vertical-cfg.hudLift*.02f)};
-            if(hud->onHud(pos,cfg.controls.locked)) return pos;
+            const float size=hud->hudShown;
+            Pointer pos{.5f+.5f*x/(vertical*frame.aspect*size),.5f-.5f*(y/vertical-cfg.hudLift*.02f)/size};
+            if(onFlat) {*onFlat=pos;onFlat->x=std::clamp(pos.x,0.f,.9999f);onFlat->y=std::clamp(pos.y,0.f,.9999f);}
+            if(hud->hudMoved) {
+                if(hud->onTools(pos,cfg.controls.locked)) return pos;
+                Pointer game;
+                if(hud->currentHud.find(pos,game)) return game;
+            } else if(hud->onHud(pos,cfg.controls.locked)) return pos;
         }
-        float lens=std::tan(cfg.fov*3.141592654f/360.f)/calibration(cfg);
+        float lens=halfTan(cfg.fov)/calibration(cfg);
         auto p=source.local(basis.forward+(basis.right*x+basis.up*y)*lens);
         if(p.z<=.001f) return {};
         x=p.x/(p.z*vertical*lens*frame.aspect);y=p.y/(p.z*vertical*lens)-cfg.hudLift*.02f;
     }
     if(!(std::abs(x)<1 && std::abs(y)<1)) return {};
-    return {.5f+.5f*x,.5f-.5f*y};
+    const Pointer scene{.5f+.5f*x,.5f-.5f*y};
+    // The game still has the panel here that the headset shows elsewhere. A
+    // click meant for the map must not press one of its buttons.
+    if(hud && hud->hudMoved && !cfg.overview && cfg.paired() && hud->currentHud.contains(scene)) return {};
+    return scene;
 }
 
 // All desktop side effects live here. Only own button presses started by this

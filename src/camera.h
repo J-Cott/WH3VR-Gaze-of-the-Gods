@@ -96,6 +96,7 @@ inline constexpr const wchar_t* panelKeys[][3]={
 // These keep the game's own size. Their strip has a lock and a grip only.
 inline constexpr bool fixedPanel(int i) {return i==0 || i>=4;}
 inline constexpr const char* panelNames[]={"Unit cards","Abilities","Magic","Unit stats","Battle timer","Minimap"};
+inline constexpr const char* mapPanelNames[]={"Army panel","Info panel","End turn","Missions","Treasury bar","Minimap and lists"};
 // Action numbers are persisted. Keep each role in a single digit.
 struct Controls {
     enum Role {Map,Turn,Disabled};
@@ -108,6 +109,16 @@ struct Controls {
     Laser laser;
     int headSmooth=2,aimSmooth=3;
     HudLayout hud{};
+    // The campaign map has its own panels and places. hud holds the set in use.
+    static HudLayout mapPlaces() {
+        HudLayout l{};
+        l[0]={0,-30,100};l[1]={70,-60,100};l[2]={-70,-60,100};l[3]={-70,-60,100};l[4]={0,45,100};l[5]={-70,60,100};
+        return l;
+    }
+    HudLayout away=mapPlaces();
+    bool map=false;
+    void useMap(bool on) {if(map!=on) {std::swap(hud,away);map=on;}}
+    void resetPanels() {hud=map?mapPlaces():HudLayout{};}
     bool locked=true;
     // The unit bar stays solid unless the player wants it to fade.
     bool fadeBar=false,autoStart=false;
@@ -145,6 +156,11 @@ struct Controls {
             auto& k=panelKeys[i];
             hud[i]={read(k[0],0,-1000,1000),read(k[1],0,-1000,1000),fixedPanel(i)?100:std::max(i==3?85:50,read(k[2],100,50,200))};
         }
+        for(int i=0;i<panelCount;++i) {
+            const auto name=L"Campaign"+std::to_wstring(i);auto& p=away[i];
+            p.x=read((name+L"X").c_str(),p.x,-1000,1000);p.y=read((name+L"Y").c_str(),p.y,-1000,1000);
+            p.scale=read((name+L"Scale").c_str(),100,50,200);
+        }
         locked=read(L"CardsLocked",1,0,1)!=0;
         fadeBar=read(L"FadeUnitBar",0,0,1)!=0;
         autoStart=read(L"StartInVR",0,0,1)!=0;
@@ -157,7 +173,10 @@ struct Controls {
         };
         for(int i=0;i<panelCount;++i) {
             auto& k=panelKeys[i];
-            if(!put(k[0],hud[i].x) || !put(k[1],hud[i].y) || !put(k[2],hud[i].scale)) return false;
+            if(map) {
+                const auto name=L"Campaign"+std::to_wstring(i);
+                if(!put((name+L"X").c_str(),hud[i].x) || !put((name+L"Y").c_str(),hud[i].y) || !put((name+L"Scale").c_str(),hud[i].scale)) return false;
+            } else if(!put(k[0],hud[i].x) || !put(k[1],hud[i].y) || !put(k[2],hud[i].scale)) return false;
         }
         return put(L"HeadSmoothing",headSmooth) && put(L"PointerSmoothing",aimSmooth) && put(L"CardsLocked",locked) &&
                put(L"FadeUnitBar",fadeBar) && put(L"StartInVR",autoStart) &&
@@ -216,8 +235,17 @@ struct ViewCorrection {
     }
     Basis orient(Basis b) const {return {apply(b.right),apply(b.up),apply(b.forward)};}
 };
+// The campaign camera has one fixed lens of 1.2 rad from top to bottom. Whole
+// degrees carry it through every packet and image, so 69 means that lens.
+inline constexpr int campaignFov=69;
+inline float halfTan(int fov) {return fov==campaignFov?.684137f:std::tan(fov*.00872664626f);}
 struct Settings {
     ViewCorrection correction;
+    // On the campaign map. Battle panels, unit cards and shortcuts are off.
+    bool campaign=false;
+    // Draw the flat interface smaller than the game does, once it is separate.
+    float hudScale=1;
+    int campaignScale=8;
     bool tactical=false;
     Controls controls;
     int scale=10,fov=105,sign=1,delay=0,speed=30;
@@ -278,6 +306,8 @@ struct Settings {
             return std::clamp((int)GetPrivateProfileIntW(L"VR",key,def,path.c_str()),lo,hi);
         };
         scale=value(L"WorldScale",10,1,100);
+        campaign=false;hudScale=1;
+        campaignScale=value(L"CampaignScale",8,1,40);
         fov=value(L"CameraFov",105,30,165);
         wideFov=initialFov=fov;hudInset=0;
         controllers=value(L"WristMenu",1,0,1)!=0;
@@ -453,9 +483,76 @@ struct HudRegions {
     // a full-screen menu of the game.
     static constexpr int count=8;
     CardRect boxes[count]{};
+    // Campaign map: where the headset shows each box, and the group (0 to 5)
+    // that it moves with. Battles move the game's own panels instead.
+    CardRect places[count]{};
+    int group[count]{};
+    bool moved=false;
     void set(const HudRects& panels) {
         std::copy(panels.begin(),panels.begin()+4,boxes);
         boxes[6]=panels[4];
+    }
+    // The campaign script sends whole boxes instead of named panels.
+    bool parse(const char* text) {
+        int w=0,h=0,n=0,used=0;
+        moved=false;
+        if(sscanf_s(text," HUD %d %d %d%n",&w,&h,&n,&used)!=3 || w<320 || h<240 || w>32768 || h>32768 || n<0 || n>count) return false;
+        CardRect list[count]{};int ids[count]{};
+        for(int i=0;i<n;++i) {
+            int g,l,t,a,b,more=0;
+            text+=used;
+            if(sscanf_s(text," %d %d %d %d %d%n",&g,&l,&t,&a,&b,&more)!=5 || g<0 || g>6 || a<1 || b<1 || l<0 || t<0 || l>w-a || t>h-b) return false;
+            used=more;ids[i]=g;
+            list[i].x=float(l)/w;list[i].y=float(t)/h;list[i].w=float(a)/w;list[i].h=float(b)/h;list[i].aspect=float(w)/h;
+        }
+        // Box 1, 2 and 4 are round instruments in a battle. Leave them out
+        // while there is room, their corners would be cut off here.
+        constexpr int order[count]={0,3,5,6,7,4,1,2};
+        for(auto& b:boxes) b={};
+        for(int i=0;i<n;++i) {boxes[order[i]]=list[i];group[order[i]]=ids[i];}
+        return true;
+    }
+    // Move and size every group for the headset. A group grows from the screen
+    // edge that it touches. Returns the shown panels for their grab strips.
+    HudRects arrange(const HudLayout& layout) {
+        HudRects panels{};
+        moved=true;
+        constexpr int order[count]={0,3,5,6,7,4,1,2};
+        CardRect first[panelCount]{};
+        for(int i:order) if(boxes[i].valid() && group[i]<panelCount && !first[group[i]].valid()) first[group[i]]=boxes[i];
+        for(int i=0;i<count;++i) {
+            places[i]=boxes[i];
+            if(!boxes[i].valid() || group[i]>=panelCount) continue;
+            const auto& m=first[group[i]];const auto& l=layout[group[i]];
+            const float s=.01f*l.scale;
+            auto fixed=[](float a,float b) {return a<.03f?a:b>.97f?b:(a+b)*.5f;};
+            const float ax=fixed(m.x,m.x+m.w),ay=fixed(m.y,m.y+m.h);
+            auto& p=places[i];
+            p.x=ax+(p.x-ax)*s+.001f*l.x;p.y=ay+(p.y-ay)*s+.001f*l.y;p.w*=s;p.h*=s;
+        }
+        for(int i=count-1;i>=0;--i) {
+            const int at=order[i];
+            if(places[at].valid() && group[at]<panelCount) panels[group[at]]=places[at];
+        }
+        return panels;
+    }
+    // From a point on the shown panel to the game's own pixel, and back.
+    bool find(Pointer p,Pointer& game) const {
+        for(int i=0;i<count;++i) {
+            const auto &s=places[i],&b=boxes[i];
+            if(!s.valid() || p.x<s.x || p.x>=s.x+s.w || p.y<s.y || p.y>=s.y+s.h) continue;
+            game=p;game.x=b.x+(p.x-s.x)*b.w/s.w;game.y=b.y+(p.y-s.y)*b.h/s.h;
+            return true;
+        }
+        return false;
+    }
+    Pointer show(Pointer p) const {
+        for(int i=0;i<count;++i) {
+            const auto &s=places[i],&b=boxes[i];
+            if(!b.valid() || p.x<b.x || p.x>=b.x+b.w || p.y<b.y || p.y>=b.y+b.h) continue;
+            p.x=s.x+(p.x-b.x)*s.w/b.w;p.y=s.y+(p.y-b.y)*s.h/b.h;break;
+        }
+        return p;
     }
     // Use one contiguous card surface including overhanging end caps.
     // Some game layouts expose only the central dock after a resize.
@@ -477,9 +574,9 @@ struct HudRegions {
         for(auto& r:boxes) if(r.valid() && p.x>=r.x && p.x<r.x+r.w && p.y>=r.y && p.y<r.y+r.h) return true;
         return false;
     }
-    void project(float (&out)[count][4]) const {
+    void project(float (&out)[count][4],bool shown=false) const {
         for(int i=0;i<count;i++) {
-            auto& r=boxes[i];
+            auto& r=shown && moved?places[i]:boxes[i];
             if(!r.valid()) {out[i][0]=out[i][1]=2;continue;}
             out[i][0]=r.x;out[i][1]=r.y;out[i][2]=r.x+r.w;out[i][3]=r.y+r.h;
         }
@@ -491,7 +588,7 @@ struct CardDrag {
     Pointer anchor;
     CardRect initial;
     // The game cannot shrink its fonts. Stop before the stats overflow.
-    static int smallest(int panel) {return panel==3?85:50;}
+    static int smallest(int panel,bool map=false) {return panel==3 && !map?85:50;}
     static int pick(const HudRects& bars,Pointer p,bool locked) {
         // Earlier bars are painted last and have input priority.
         for(int i=0;i<panelCount;i++) if(bars[i].hit(p,locked)) return i;
@@ -519,7 +616,7 @@ struct CardDrag {
                 dragging=true;anchor=p;initial=bar;startX=pos.x;startY=pos.y;
             }
             if(tool>=3) {
-                pos.scale=std::clamp(pos.scale+(tool==3?5:-5),smallest(i),200);
+                pos.scale=std::clamp(pos.scale+(tool==3?5:-5),smallest(i,c.map),200);
                 save=true;
             }
         }
@@ -731,6 +828,8 @@ struct alignas(16) Projection {
     float sideTools[panelCount-1][4];
     float live[4],regions[HudRegions::count][4],previous[HudRegions::count][4];
     float tip[4];
+    float layout[4]={1,0,0,0};         // Size of the flat interface
+    float shown[HudRegions::count][4];  // Where each region appears in it
     float groups[4],groupState[4];     // left, top, pitch, height / assigned bits, opacity, assigning, aimed at
 };
 inline float rollAngle(Basis eye) {
@@ -773,6 +872,18 @@ inline Basis rolled(Basis eye,int percent) {
     float angle=rollAngle(eye)*percent*.01f;
     return tilt(flat,angle);
 }
+// The campaign camera cannot look level from high up: it always aims at a
+// point on the map. Ask for the nearest angle it can have and let the headset
+// view turn the picture the rest of the way.
+inline Basis campaignLook(Basis look,float height) {
+    float reach=std::max(50.f,3*height);
+    float down=std::clamp(-look.forward.y,height/std::sqrt(height*height+reach*reach),.9992f);
+    V flat{look.forward.x,0,look.forward.z};
+    if(flat.dot(flat)<1.e-6f) flat=look.up*(look.forward.y<0?1.f:-1.f);
+    flat.y=0;flat=flat.unit();
+    if(flat.dot(flat)<.9f) return look;
+    return level((flat*std::sqrt(1-down*down)+V{0,-down,0}).unit());
+}
 inline float sideInset(const XrView* eyes,float aspect,const Settings& cfg) {
     float reach=2.f;
     for(int i=0;i<2;++i) {
@@ -785,7 +896,7 @@ inline float sideInset(const XrView* eyes,float aspect,const Settings& cfg) {
 }
 // Brackets change the scene FoV in WH3. Keep the headset calibration fixed.
 inline float calibration(const Settings& settings) {
-    return std::tan((settings.initialFov?settings.initialFov:settings.fov)*3.141592654f/360.f);
+    return halfTan(settings.initialFov?settings.initialFov:settings.fov);
 }
 inline float fitLimit(const XrView* views,float aspect,const Settings& cfg) {
     float t=calibration(cfg);
@@ -820,7 +931,7 @@ inline Projection projection(const Basis& source, const XrView& dst,float aspect
     p.tangents[0]=std::tan(dst.fov.angleLeft);p.tangents[1]=std::tan(dst.fov.angleRight);
     p.tangents[2]=std::tan(dst.fov.angleUp);p.tangents[3]=std::tan(dst.fov.angleDown);
     float t=calibration(settings);
-    float scale=std::tan(settings.fov*3.141592654f/360.f)/t;
+    float scale=halfTan(settings.fov)/t;
     p.framing[3]=scale;
     p.coverage[3]=settings.detail>0?1.f:0.f;
     p.coverage[0]=settings.vertical?t*aspect:t;

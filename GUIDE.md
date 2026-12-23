@@ -6,7 +6,7 @@ Everything about WH3VR in detail. Start with the [README](README.md) if you only
 
 Paired mode checks consecutive game draw matrices against the requested eye separation and direction. The five-second delivery log excludes partial updates and temporary shared views. If the eyes lose sync for over 180 ms, a live shared view replaces the held image until stereo recovers.
 
-**0.42.0 alpha · Windows x64 · Total War: WARHAMMER III · single-player battles**
+**0.44.1 alpha · Windows x64 · Total War: WARHAMMER III · single-player battles and campaign map**
 
 An experimental seated VR battle camera. The goal is to lean over a miniature battlefield, turn your head to follow a formation, and see around objects by moving sideways. The project combines a Lua battle mod with a Direct3D 11 ReShade add-on that submits a stereo projection layer to OpenXR. Virtual Desktop can provide the OpenXR runtime on a Quest. Desktop SBS mode, Osiris and mouse emulation are unnecessary.
 
@@ -30,7 +30,7 @@ On Steam build 27229048 with Quest 3 and Virtual Desktop, version 0.1.2 complete
 1. Finish any Steam update and close the game. Use a writable Windows x64 installation of the Steam game with DirectX 11 and SDR. The native add-on needs the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 2. Use [ReShade with full add-on support](https://reshade.me/) for Warhammer3.exe. The build targets 6.8.0. Keep the default add-on search directory beside the game executable. Have at least one effect file loaded, with the global effects switch on. You can uncheck SuperDepth3D individually to keep the monitor in regular 2D and save GPU time. Existing presets are left alone.
 3. Run **WH3VR-Gaze-of-the-Gods-Setup.exe**. Check the game location or select Warhammer3.exe with **Browse**. The ReShade check looks for full add-on support in dxgi.dll or d3d11.dll. OpenXR detection checks the registered runtime manifest only. Neither indicator proves that a headset is connected.
-4. Select **Install alpha** or **Update to 0.42.0**, then **Launch via Steam**. The new [PFH5 type 4 pack](https://github.com/TotalWar-Modding/docs/blob/master/pack%20file%20format.md) loads automatically at startup. It needs no launcher checkbox. It stays mounted even when other mods are disabled. Use **Remove** before multiplayer or to return to an unmodded game. For the first test disable other camera mods and use a small single-player custom battle. Stay in deployment after the intro.
+4. Select **Install alpha** or **Update to 0.44.1**, then **Launch via Steam**. The new [PFH5 type 4 pack](https://github.com/TotalWar-Modding/docs/blob/master/pack%20file%20format.md) loads automatically at startup. It needs no launcher checkbox. It stays mounted even when other mods are disabled. Use **Remove** before multiplayer or to return to an unmodded game. For the first test disable other camera mods and use a small single-player custom battle. Stay in deployment after the intro.
 5. For Quest, connect Virtual Desktop to the PC and use VDXR as the active OpenXR runtime. Leave desktop SBS viewing off. Another OpenXR runtime must support D3D11 stereo and use the game's GPU. The camera test can run without a headset.
 
 **Optional graphics profiles** — Close WH3 and choose **2048 x 1536** for a lower GPU load or **3840 x 2160 (4K)** for a larger source image. The display must support the mode at 59 Hz or higher. The 2048 profile uses FXAA and the 4K profile uses TAA High to reduce temporal shimmer. Both disable VSync and depth of field. They also affect regular play. The 4K option renders about 2.64 times as many game pixels and changes the aspect ratio to 16∶9. It can lower the frame rate. Choosing **2048 x 1536** again reverts to the smaller VR profile. **Restore graphics** restores the five original values from the first backup in %LOCALAPPDATA%/BattlefieldVR/preferences.before-vr.txt. Keep that file private. Removing the mod leaves graphics alone.
@@ -171,6 +171,12 @@ The Camera poses log records the request rate, the rate of commands processed by
 **Ctrl + Alt + O** toggles experimental draw rotation. It starts off because of visual artifacts reported in 0.23.0. Automatic camera matching stays on. When the main draw matches the validated camera layout, the add-on supplies a private copy of the camera constants with the latest available orientation, keeping the scene camera position and lens. It measures the direction bound at that draw by [copying the GPU buffer](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-copyresource). Other passes can bind different cameras. Watch for mismatched terrain, shadows, particles, HUD or targeting. If they separate, turn draw rotation off or set LateView=0. Script updates and gameplay still run on the game's own schedule.
 
 **Ctrl + Alt + K** switches between automatic scene camera matching and Lua only. When the matrix passes validation, the add-on uses the same frame's orientation for reprojection. TurnBlendMs=0 disables the earlier experiment with linear [camera moves](https://chadvandy.github.io/tw_modding_resources/WH3/battle/battle_camera.html#function:camera:move_to). No matrix means the add-on could not measure rendered turns. Use defaults including PoseLag=0, live look, fresh frames, motion correction, streaming and a shared view. Check the Motion, Scene and Frame budget lines in BattlefieldVR/session.log. Check pointer alignment after turning as the input path still uses script poses.
+
+### The campaign map
+
+The campaign script starts by itself when a single-player campaign loads. The controls are those of a battle, without the unit camera, the wrist wheels and the panel handles. Ctrl + Alt + Z switches between two cameras and depth from one camera. If the two cameras cannot be matched within six seconds, the mod changes to depth by itself and writes the reason to session.log on lines that begin with "Campaign". CampaignScale in the [VR] section of settings.ini sets how large the map feels. It is 8 unless you add the line, and a higher number makes the map smaller.
+
+Click the padlock beside a panel to unlock the campaign interface. Drag the striped handle to move a panel, and use minus and plus for its size. The headset moves the picture of the panel only, so the game's own screen stays as it was.
 
 ### Arranging the battle HUD
 
@@ -371,7 +377,7 @@ The first build downloads checksum-pinned sources for [OpenVR 2.12.14 headers an
 
 The tests use a simulated battle API, a native-to-Lua file exchange, D3D11 WARP pixel readback, a mock OpenXR session with Touch actions, a two-eye 3840 × 4080 render, the add-on's whole frame loop with the shipped Lua script on a synthetic battlefield, the rebuilt eye compared with true renders from that eye, DLL export checks, PFH5 pack inspection and an isolated installer fixture. They do not launch the game or exercise a physical headset. The installer test reads local Steam and runtime information when available.
 
-- **dist/WH3VR-Gaze-of-the-Gods-0.42.0-alpha-win64.zip** contains Setup, the README, this guide, the change log, a playtest checklist, the roadmap, the clarity investigation and third-party notices.
+- **dist/WH3VR-Gaze-of-the-Gods-0.44.1-alpha-win64.zip** contains Setup, the README, this guide, the change log, a playtest checklist, the roadmap, the clarity investigation and third-party notices.
 - **dist/WH3VR-Gaze-of-the-Gods-source.zip** contains the repository sources.
 - **dist/SHA256SUMS.txt** contains SHA-256 hashes for the installer and both archives.
 

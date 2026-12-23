@@ -10,17 +10,17 @@ setup = out / "WH3VR-Gaze-of-the-Gods-Setup.exe"
 notices = root / "build/THIRD-PARTY.txt"
 mod = (root / "build/BattlefieldVR.pack").read_bytes()
 magic, flags, deps, dep_bytes, n, index, stamp = struct.unpack_from("<4s6I", mod)
-assert (magic, flags, deps, dep_bytes, n, stamp) == (b"PFH5", 4, 0, 0, 2, 0)
+assert (magic, flags, deps, dep_bytes, n, stamp) == (b"PFH5", 4, 0, 0, 3, 0)
 cursor, payload = 28, 28+index
-for folder, name in [("battle", "battlefield_vr.lua"), ("frontend", "battlefield_vr_frontend.lua")]:
+for folder, name in [("battle", "battlefield_vr.lua"), ("campaign", "battlefield_vr_campaign.lua"), ("frontend", "battlefield_vr_frontend.lua")]:
     size, compressed = struct.unpack_from("<IB", mod, cursor)
     end = mod.index(0, cursor+5)
     assert not compressed and mod[cursor+5:end].decode() == f"script\\{folder}\\mod\\{name}"
     assert mod[payload:payload+size] == (root / "mod" / name).read_bytes()
     cursor, payload = end+1, payload+size
 assert cursor == 28+index and payload == len(mod)
-print("PASS  PFH5 automatic loading flag, paths, sizes, battle and frontend scripts")
-release = out / "WH3VR-Gaze-of-the-Gods-0.42.0-alpha-win64.zip"
+print("PASS  PFH5 automatic loading flag, paths, sizes, battle, campaign and frontend scripts")
+release = out / "WH3VR-Gaze-of-the-Gods-0.44.1-alpha-win64.zip"
 sources = out / "WH3VR-Gaze-of-the-Gods-source.zip"
 with zipfile.ZipFile(release, "w", compression=zipfile.ZIP_DEFLATED) as z:
     for f in [setup, root/"README.md", root/"GUIDE.md", root/"CHANGELOG.md", root/"PLAYTEST.md", root/"ROADMAP.md", root/"VR-clarity.md", notices]:

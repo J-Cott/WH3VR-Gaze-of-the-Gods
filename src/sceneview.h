@@ -51,6 +51,13 @@ struct SceneView {
     UINT width=0,height=0,bytes=0,sceneWidth=0,sceneHeight=0;
     int seq=0,tries=0,good=0,layout=0,bad=0,missing=0,lastMeasured=0;
     bool copied=false,active=false,stageEarly=false;
+    // The campaign map may start its frame with another draw than a battle.
+    // Move on through the candidates until one holds a camera.
+    static inline int skipDraws=0;
+    bool searching=false;
+    int passed=0,unread=0,searched=0;
+    float dump[72]{};
+    bool dumped=false;
     V measured{},candidates[4]{},reference{};
     int mapped=0;
     static V direction(const float* m,int index,float aspect,float fov) {
@@ -60,7 +67,7 @@ struct SceneView {
             return index>0?V{p[4*i],p[4*i+1],p[4*i+2]}:V{p[i],p[4+i],p[8+i]};
         };
         V x=axis(0),y=axis(1),z=axis(3);
-        float t=std::tan(fov*.00872664626f);
+        float t=halfTan(int(fov+.5f));
         if(!(std::abs(z.dot(z)-1)<.002f && std::abs(x.dot(z))<.008f &&
              std::abs(y.dot(z))<.008f && std::abs(x.dot(y))<.003f &&
              std::abs(y.dot(y)*t*t-1)<.015f && std::abs(x.dot(x)*t*t*aspect*aspect-1)<.015f))
@@ -69,7 +76,7 @@ struct SceneView {
     }
     void arm(UINT w,UINT h,bool paired=false) {
         if(w!=width || h!=height) {*this={};width=w;height=h;}
-        tries=0;copied=false;active=true;stageEarly=paired;
+        tries=0;passed=0;copied=false;active=true;stageEarly=paired;
     }
     void sample(ID3D11DeviceContext* ctx,ID3D11Device* d) {
         if(!active || copied || tries>=1600) return;
@@ -93,6 +100,7 @@ struct SceneView {
         D3D11_BUFFER_DESC desc{};source->GetDesc(&desc);
         if(scaled && desc.ByteWidth!=LateView::size) return;
         if(desc.ByteWidth<18*16 || desc.ByteWidth>65536) return;
+        if(searching && passed++<skipDraws) return;
         if(!snapshot || bytes!=desc.ByteWidth) {
             D3D11_BUFFER_DESC b{};
             b.ByteWidth=desc.ByteWidth;b.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
@@ -171,6 +179,10 @@ struct SceneView {
                 if(drawn.read(data,past.aspect,past.fov)) {
                     drawnSeq=past.sequence;
                     measured=drawn.forward;
+                    unread=0;
+                } else if(searching) {
+                    memcpy(dump,data,sizeof dump);dumped=true;
+                    if(++unread>=12) {unread=0;++searched;skipDraws=(skipDraws+1)%24;}
                 }
             } else if(validate(data,past)) lastMeasured=seq;
             ctx->Unmap(past.read.Get(),0);

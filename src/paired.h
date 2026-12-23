@@ -82,7 +82,7 @@ struct PairedEyes {
         q.expected=battlefield(base,q.pose.axes.forward,sign);
         if(!(q.expected.dot(q.expected)>.99f && q.baseline.dot(q.baseline)>.0004f)) return;
         q.ack[e.side]=frame;
-        lastTarget=q.dest[e.side]=e.pos;
+        lastTarget=q.dest[e.side]=e.pos+shift;
     }
     // With a clocked left-eye command Lua has already fixed the mate's
     // coordinates. Predict only the target, never a frame. Require a new GPU
@@ -96,7 +96,7 @@ struct PairedEyes {
                 auto& q=requests[e.rig%capacity];
                 const int mate=1-e.side;
                 if(q.number==e.rig && q.ack[e.side] && !q.ack[mate])
-                    acknowledge({e.rig,mate,q.dest[e.side]+battlefield(base,q.baseline,sign)*(mate?1.f:-1.f)},base,sign,frame,r.number);
+                    acknowledge({e.rig,mate,q.dest[e.side]-shift+battlefield(base,q.baseline,sign)*(mate?1.f:-1.f)},base,sign,frame,r.number);
             }
         }
     }
@@ -125,19 +125,21 @@ struct PairedEyes {
             if(!(b2>.0004f && b2<=144.f)) continue;
             if(q.ack[0]) {
                 V d=camera.pos-q.dest[0];
+                if(cfg.campaign) d.y=0;
                 float distance=d.dot(d);
                 if(nearest<0 || distance<nearest*nearest) nearest=std::sqrt(distance);
                 if(distance<nearLeft && distance<.0225f*b2) {nearLeft=distance;start=&q;}
             }
             if(!aligned || q.sent>=leftDraw) continue;
             V error=delta-axis;
-            float residual=error.dot(error)/b2;
             V origin=leftPos-q.dest[0];
+            if(cfg.campaign) error.y=origin.y=0;
+            float residual=error.dot(error)/b2;
             // A common floor correction at shoulder scale can be larger
             // than IPD. Only admit such pairs with a precise separation.
             bool confirmed=q.ack[0] && origin.dot(origin)<.09f*b2;
             if(!(residual<(confirmed?.0225f:.0004f))) continue;
-            if(!confirmed && (aim<.999999f || (q.ack[0] && origin.dot(origin)>.25f))) continue;
+            if(!confirmed && (aim<.999999f || (!cfg.campaign && q.ack[0] && origin.dot(origin)>.25f))) continue;
             float score=residual+std::abs(1-aim)*100.f+(confirmed?0.f:1.f);
             if(score<best) {best=score;pair=&q;}
         }
@@ -185,6 +187,29 @@ struct PairedEyes {
     // no longer leave the two eyes at different moments of the battle.
     int synced=0,viewpoints=0,placed=0,unplaced=0,syncSide=-1,missedPlaces=0;
     bool centreKnown=false;
+    // The campaign's own origin and axes are not documented. Learn a constant
+    // offset, or a mirrored axis, from a run of images.
+    static constexpr int lessons=12;
+    V lesson[lessons]{},shift{};
+    int learned=0,mirrored=0,offsets=0;
+    V lastForward{},lastAim{};
+    // Camera of the last recognised image, for the script. Its height is off
+    // for a moment when the view hops from one mountain to the next.
+    Link::EyeRecord spot{};
+    int settledSpots=0,wrongHeight=0,hiddenHeights=0;
+    void learn(const SceneView::Camera& camera,const Request& q,V base,int sign,int seq) {
+        // Heights are learned by the script, from the ground itself.
+        lesson[learned++%lessons]=camera.pos-battlefield(base,q.pose.pos,sign);
+        if(learned<lessons) return;
+        V mean{};
+        for(auto& v:lesson) mean=mean+v*(1.f/lessons);
+        // Alternating eyes lie half a baseline to either side of the centre.
+        const float b2=q.baseline.dot(q.baseline);
+        for(auto& v:lesson) {V d=v-mean;d.y=0;if(d.dot(d)>b2*.42f) return;}
+        centreOffset=mean;centreSpeed={};centreSeq=seq;centreKnown=true;missedPlaces=0;learned=0;++offsets;
+        // Later replies then name the right place by themselves.
+        if(q.ack[0] && q.ack[1]) {V d=mean-((q.dest[0]+q.dest[1])*.5f-battlefield(base,q.pose.pos,sign));d.y=0;shift=shift+d;}
+    }
     V centreOffset{};
     V centreSpeed{};
     int centreSeq=0;
@@ -211,8 +236,11 @@ struct PairedEyes {
             const float b=std::sqrt(b2);
             const float reach=std::max(.15f*b,std::min(.35f*b,.025f)),slack=std::max(.15f*b,.06f);
             auto fits=[&](V d,float wide,float& r) {
-                float along=d.dot(axis)/b;
-                V rest=d-axis*(along/b);
+                // On the campaign map only the place on the map is certain.
+                V line=axis;
+                if(cfg.campaign) d.y=line.y=0;
+                float along=d.dot(line)/b;
+                V rest=d-line*(along/b);
                 float across=rest.x*rest.x+rest.z*rest.z+.0625f*rest.y*rest.y;
                 r=(along*along+.1f*across)/b2;
                 return std::abs(along)<reach*wide && across<slack*slack*wide*wide;
@@ -221,6 +249,7 @@ struct PairedEyes {
                 float turn=(1-aim)*1.e4f;
                 if(q.ack[i]) {
                     V d=camera.pos-q.dest[i];
+                    if(cfg.campaign) d.y=0;
                     float d2=d.dot(d);
                     if(nearest<0 || d2<nearest*nearest) nearest=std::sqrt(d2);
                     // The engine may raise both eyes together at its floor.
@@ -242,11 +271,26 @@ struct PairedEyes {
         if(!best) {
             ++unplaced;
             if(++missedPlaces>3) centreKnown=false;
+            if(cfg.campaign && !centreKnown) for(int n=latest;n>=std::max({epoch,latest-capacity+1,1});--n) {
+                const auto& q=requests[n%capacity];
+                if(q.number!=n || shot.seq<=q.sent+1 || q.view.fov!=cfg.fov) continue;
+                if(camera.forward.dot(battlefield(base,q.pose.axes.forward,cfg.sign))>.9999f) learn(camera,q,base,cfg.sign,shot.seq);
+                break;
+            }
             return false;
         }
         missedPlaces=0;
         if(!replied) ++placed;
         const auto& q=*best;
+        if(cfg.campaign) {
+            spot={q.number,side,camera.pos};
+            // Leave the last good picture up instead of jumping for a moment.
+            const bool wrong=q.ack[side] && std::abs(camera.pos.y-q.dest[side].y)>.35f;
+            settledSpots=wrong?settledSpots:std::min(60,settledSpots+1);
+            wrongHeight=wrong?wrongHeight+1:0;
+            if(wrong && settledSpots>=30 && wrongHeight<=5) {++hiddenHeights;return false;}
+            if(wrongHeight>5) settledSpots=0;
+        }
         V axis=battlefield(base,q.baseline,cfg.sign);
         V offset=camera.pos-axis*(side?.5f:-.5f)-battlefield(base,q.pose.pos,cfg.sign);
         // Following a unit moves this offset steadily. Learn a gentle speed.
@@ -279,6 +323,12 @@ struct PairedEyes {
                  bool* waitForReply=nullptr,bool secondTry=false) {
         if(!secondTry) ++measured;
         lastDraw=camera.pos;
+        if(cfg.campaign && !secondTry && latest) {
+            const auto& q=requests[latest%capacity];
+            lastForward=camera.forward;lastAim=battlefield(base,q.pose.axes.forward,cfg.sign);
+            V other{lastAim.x,lastAim.y,-lastAim.z};
+            mirrored=lastForward.dot(other)>.9995f && lastForward.dot(lastAim)<.99f?mirrored+1:0;
+        }
         if(canSync(renderer,shot,camera,cfg)) return syncDraw(shot,camera,renderer,cfg,base,now,waitForReply);
         if(renderer.sync.active) {
             // The displayed eyes may be one draw apart. Restart the matcher.

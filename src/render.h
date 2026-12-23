@@ -167,12 +167,19 @@ struct Renderer {
         return wheelView && map.valid() && std::abs(map.x-wheelOf.x)+std::abs(map.y-wheelOf.y)<.002f &&
                std::abs(map.dx-wheelOf.dx)<.002f;
     }
+    // How large the flat interface was drawn last, for the laser, and whether
+    // its panels were in their own places in the headset.
+    float hudShown=1;
+    bool hudMoved=false;
     // Panel source for the eye being drawn, and the mask of moving world.
     ID3D11ShaderResourceView *panelImage=nullptr,*panelOther=nullptr;
     int liveFrames=0;
     bool onHud(Pointer pos,bool locked) const {
         if(currentHud.contains(pos)) return true;
         if(groups.hit(pos)) return true;
+        return onTools(pos,locked);
+    }
+    bool onTools(Pointer pos,bool locked) const {
         for(auto& tool:tools) if(tool.hit(pos,locked)) return true;
         return false;
     }
@@ -691,9 +698,16 @@ struct Renderer {
                 updateCover(plate);updateCover(f);
                 if(!split.failed) {
                     bare=true;p.live[2]=2;
-                    panelImage=plate.view.Get();plate.baked.project(p.regions);
+                    panelImage=plate.view.Get();plate.baked.project(p.regions);plate.baked.project(p.shown,true);
                 }
             }
+        }
+        // Without the separate layer the interface is part of the scene and
+        // has to stay exactly over itself.
+        hudShown=p.layout[0]=bare?settings.hudScale:1.f;
+        hudMoved=bare && currentHud.moved;
+        if(hudMoved && pointer.x>=0 && !onTools(pointer,settings.controls.locked) && currentHud.contains(pointer)) {
+            const auto at=currentHud.show(pointer);p.cursor[0]=at.x;p.cursor[1]=at.y;
         }
         overlay.project(p,eye);
         if(modelsEnabled && scene.beam) p.cursor[0]=-1;
