@@ -16,7 +16,7 @@ Get the newest **WH3VR-Gaze-of-the-Gods-...-win64.zip** from the [Releases page]
 ## What you need
 
 - Total War: WARHAMMER III on Steam, on 64-bit Windows
-- A PC VR headset with Touch-style controllers and an OpenXR runtime
+- A PC VR headset with Touch-style controllers and an OpenXR runtime (I have been using Quest 3 and Virtual Desktop App Via USB-3 for my testing)
 - [ReShade](https://reshade.me/) 6.8 or newer, **with full add-on support**
 - The [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Most gaming PCs have it already.
 - A strong PC. The game has to draw a full battle for VR.
