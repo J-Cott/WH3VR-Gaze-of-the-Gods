@@ -3,7 +3,7 @@
 <img width="3240" height="2160" alt="Jib_Mix_Moss0_2026-12-232" src="https://github.com/user-attachments/assets/bdeddc47-f085-4f0d-bb57-9186827edf5e" />
 
 
-Play **Total War: WARHAMMER III** battles in VR, leaning over the battlefield like a god over a living tabletop.
+Play **Total War: WARHAMMER III** battles in full 3D VR with motion controls (the way it was meant to be played!)
 
 Look around with your head, fly over the armies, and give orders with a laser pointer. Drop to shoulder height behind any unit. Look at the ring of magic behind your hand to open its spells.
 
