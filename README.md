@@ -60,6 +60,31 @@ VR mode dual eyes every frame (3D looks the best and smoothest, requires a power
 - **Hold X and click a number** above the unit cards to make a unit group. Click the number to select it.
 - **Tap Menu** to show ranges and orders, and again to hide them.
 - **Left grip + Menu** drops you to shoulder height behind the selected unit.
+- 
+Choose to control with VR controllers, ghostly God hands or hidden hands.
+<img width="1307" height="1467" alt="image" src="https://github.com/user-attachments/assets/23198d19-c7c0-4fce-b48b-5c7f1332154e" />
+
+A quick glance at the wrist magic and ability selection portals (with eye gaze or controller pointer) makes selecting spells super quick and easy
+<img width="1112" height="1792" alt="image" src="https://github.com/user-attachments/assets/542909b9-cc3f-4f1d-b6de-828bf4a6082b" />
+
+Dozens of performance and comfort options available
+<img width="1370" height="1147" alt="image" src="https://github.com/user-attachments/assets/5e0c8a91-6f90-44b7-a334-daf184c728b2" />
+
+Play with full motion controls or a combination of mouse and controller in separate hands
+<img width="993" height="848" alt="image" src="https://github.com/user-attachments/assets/66f7f325-cf43-490e-8d49-df4e18b59d08" />
+
+Customise the look of your pointer and hands
+<img width="955" height="903" alt="image" src="https://github.com/user-attachments/assets/88718e01-070e-4d9a-b68b-78b5768ffb17" />
+
+Flexible control scheme
+<img width="1096" height="916" alt="image" src="https://github.com/user-attachments/assets/7facc226-9d3c-41c4-a3da-acb6e3ee7d60" />
+
+Scalable and movable HUD elements for comfort and HMD resolution differences
+<img width="705" height="590" alt="image" src="https://github.com/user-attachments/assets/af18f6bf-11f1-4270-be6e-ab6bb597e2c2" />
+
+Hold up both hands in front of you to unroll the mini map
+<img width="1288" height="1317" alt="image" src="https://github.com/user-attachments/assets/a33e1097-3283-4e0b-ba5a-2b7dbe58caf9" />
+
 
 ## If something is wrong
 
