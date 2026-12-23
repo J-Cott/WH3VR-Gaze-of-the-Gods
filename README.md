@@ -113,6 +113,6 @@ A Lua battle script moves the game camera, and a ReShade add-on in C++ builds th
 
 ## Credits
 
-Built with [ReShade](https://github.com/crosire/reshade), [OpenXR](https://github.com/KhronosGroup/OpenXR-SDK) and [OpenVR](https://github.com/ValveSoftware/openvr). The Quest controller models are simplified from [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles). Much of the code was written with the help of Claude, an AI made by Anthropic.
+Built with [ReShade](https://github.com/crosire/reshade), [OpenXR](https://github.com/KhronosGroup/OpenXR-SDK) and [OpenVR](https://github.com/ValveSoftware/openvr). The Quest controller models are simplified from [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles). Much of the code was written with the help of Chat GPT Astra 6.3 and Claude Opus 5.6 around 50/50/
 
 This is an unofficial, free fan project. It is not made or endorsed by Creative Assembly, SEGA or Games Workshop, and it contains none of the game's files. Total War, WARHAMMER and their logos belong to their owners.
