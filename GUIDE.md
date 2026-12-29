@@ -6,7 +6,7 @@ Everything about WH3VR in detail. Start with the [README](README.md) if you only
 
 Paired mode checks consecutive game draw matrices against the requested eye separation and direction. The five-second delivery log excludes partial updates and temporary shared views. If the eyes lose sync for over 180 ms, a live shared view replaces the held image until stereo recovers.
 
-**0.42.0 alpha · Windows x64 · Total War: WARHAMMER III · single-player battles**
+**0.47.1 alpha · Windows x64 · Total War: WARHAMMER III · single-player battles and campaign map**
 
 An experimental seated VR battle camera. The goal is to lean over a miniature battlefield, turn your head to follow a formation, and see around objects by moving sideways. The project combines a Lua battle mod with a Direct3D 11 ReShade add-on that submits a stereo projection layer to OpenXR. Virtual Desktop can provide the OpenXR runtime on a Quest. Desktop SBS mode, Osiris and mouse emulation are unnecessary.
 
@@ -30,7 +30,7 @@ On Steam build 27229048 with Quest 3 and Virtual Desktop, version 0.1.2 complete
 1. Finish any Steam update and close the game. Use a writable Windows x64 installation of the Steam game with DirectX 11 and SDR. The native add-on needs the [Microsoft Visual C++ x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 2. Use [ReShade with full add-on support](https://reshade.me/) for Warhammer3.exe. The build targets 6.8.0. Keep the default add-on search directory beside the game executable. Have at least one effect file loaded, with the global effects switch on. You can uncheck SuperDepth3D individually to keep the monitor in regular 2D and save GPU time. Existing presets are left alone.
 3. Run **WH3VR-Gaze-of-the-Gods-Setup.exe**. Check the game location or select Warhammer3.exe with **Browse**. The ReShade check looks for full add-on support in dxgi.dll or d3d11.dll. OpenXR detection checks the registered runtime manifest only. Neither indicator proves that a headset is connected.
-4. Select **Install alpha** or **Update to 0.42.0**, then **Launch via Steam**. The new [PFH5 type 4 pack](https://github.com/TotalWar-Modding/docs/blob/master/pack%20file%20format.md) loads automatically at startup. It needs no launcher checkbox. It stays mounted even when other mods are disabled. Use **Remove** before multiplayer or to return to an unmodded game. For the first test disable other camera mods and use a small single-player custom battle. Stay in deployment after the intro.
+4. Select **Install alpha** or **Update to 0.47.1**, then **Launch via Steam**. The new [PFH5 type 4 pack](https://github.com/TotalWar-Modding/docs/blob/master/pack%20file%20format.md) loads automatically at startup. It needs no launcher checkbox. It stays mounted even when other mods are disabled. Use **Remove** before multiplayer or to return to an unmodded game. For the first test disable other camera mods and use a small single-player custom battle. Stay in deployment after the intro.
 5. For Quest, connect Virtual Desktop to the PC and use VDXR as the active OpenXR runtime. Leave desktop SBS viewing off. Another OpenXR runtime must support D3D11 stereo and use the game's GPU. The camera test can run without a headset.
 
 **Optional graphics profiles** — Close WH3 and choose **2048 x 1536** for a lower GPU load or **3840 x 2160 (4K)** for a larger source image. The display must support the mode at 59 Hz or higher. The 2048 profile uses FXAA and the 4K profile uses TAA High to reduce temporal shimmer. Both disable VSync and depth of field. They also affect regular play. The 4K option renders about 2.64 times as many game pixels and changes the aspect ratio to 16∶9. It can lower the frame rate. Choosing **2048 x 1536** again reverts to the smaller VR profile. **Restore graphics** restores the five original values from the first backup in %LOCALAPPDATA%/BattlefieldVR/preferences.before-vr.txt. Keep that file private. Removing the mod leaves graphics alone.
@@ -103,13 +103,35 @@ Adjust [Partial] in BattlefieldVR/settings.ini between sessions. HeadYaw is in d
 
 ## Paired eye cameras (experimental)
 
-**Ctrl + Alt + Z** switches between Depth and Paired. **Y > Options > Stereo mode** cycles Depth, Paired and Off. Start in deployment with a nearby unit against distant terrain. Wait for the measured spacing banner, then try a moving unit. **Ctrl + Alt + T** shows XR submissions, image refreshes and completed pairs per second. Check session.log for the measured camera separation. Expect around 0.64 game metres for a 64 mm IPD at WorldScale 10. The menu changes the current session. Paired is the default. Set StartStereo=1 in settings.ini to start in Depth. The older StereoMode entry is ignored. Depth +/- returns to depth stereo.
+**Ctrl + Alt + Z** switches between Depth and Paired. **Y > camera icon > Stereo mode** cycles Depth, Paired and Off. Start in deployment with a nearby unit against distant terrain. Wait for the measured spacing banner, then try a moving unit. **Ctrl + Alt + T** shows XR submissions, image refreshes and completed pairs per second. Check session.log for the measured camera separation. Expect around 0.64 game metres for a 64 mm IPD at WorldScale 10. The menu changes the current session. Paired is the default. Set StartStereo=1 in settings.ini to start in Depth. The older StereoMode entry is ignored. Depth +/- returns to depth stereo.
 
 [Luke Ross's GTA V mod](https://github.com/LukeRoss00/gta5-real-mod#faq) moves the camera between eye positions on successive frames. [The kyus2001 Titanfall 2 mod](https://github.com/kyus2001/titanfall2vr) also alternates eyes and tracks the pose for each view. [WH3's battle camera interface](https://chadvandy.github.io/tw_modding_resources/WH3/battle/battle_camera.html) exposes camera movement but no documented function for rendering both eyes from one simulation step.
 
 The add-on sends the latest centre, heading and tracked eye separation each frame. Lua chooses the next eye and holds a common centre and terrain correction for both views. Each reply identifies the current and previous camera target. Skipping a packet no longer determines which eye is next. The add-on reads the first matching scene matrix during drawing and checks positions, orientation and spacing. It uses no Draw Rotation. Both eyes every frame, described below, also needs the depth map. Full HUD and Tab temporarily use one shared view.
 
-**Shoulder view** works in Full VR. Select a friendly unit and press **left grip + Menu**, or **Insert** on the keyboard. The camera follows the first selected unit in card order, about 3.5 game metres behind its centre along your starting line of sight and 2.85 m above the unit or ground (2.2 m outside Paired). Push the right stick up or down to raise or lower the camera while it stays locked on. Head movement and paired eye spacing temporarily use life size. Look around freely. The camera tracks the formation centre, so tall monsters and flying units can feel different from infantry. Insert again restores your view. If the unit dies or disappears, tracking ends automatically.
+**Unit control** plays one man, lord or whole unit in third or first person. It works together with [Derpy's Third-Person Battles](https://steamcommunity.com/sharedfiles/filedetails/?id=3822187184) and [memreader Plus](https://steamcommunity.com/sharedfiles/filedetails/?id=3811098873), which you install from the Workshop. That mod moves the man, chooses his blows and counts the damage. WH3VR hands it the controllers in place of the keyboard and mouse, and puts its own head-tracked camera for both eyes around the man. It changes nothing in the mod's files and has no effect on it outside VR. Its settings in the Mod Configuration Tool still apply, except these while VR is on: the wait between swings is 0.8 s instead of 4 s, its flat screen display and health bars are hidden, and the aim zoom is off. The mod is a beta and follows each game patch, so an update of the game can switch it off until it is updated too.
+
+| While you control a unit | |
+| --- | --- |
+| Left grip + Menu | Take the selected unit, or leave it. The mod's own key (F2) works too. |
+| Left stick | Walk towards where you look. Push it halfway to walk slowly. Click it to sprint, and again to stop. |
+| Right stick | Turn. Up comes closer, and through to first person. Down steps back. Click it to change between first and third person. |
+| Swing the right hand | Strike. The mod ignores small and slow movements. |
+| Raise the sword for 0.4 s, then strike | A heavy blow. The blade glows and the controller ticks when it is ready. It costs stamina. |
+| Left grip, or the sword held across your face | Guard. A guard raised just before the blow lands parries it. Lords, heroes and single monsters only. |
+| Right trigger | Strike without swinging, fire, or cast the chosen spell. Hold and let go for a heavy blow. |
+| Left trigger | Lock on to the enemy ahead. Again to let go. |
+| A | Jump attack |
+| B | Melee or ranged. Cancels a spell that waits for a target. |
+| Menu | Fly or land |
+| Hold X, right stick left or right | Choose an ability. Then pull the right trigger to use it. A short tap on X uses the same one again. |
+| Y | The VR menu. Its book page shows these buttons. |
+
+The bars above the left hand show health, stamina and ammunition. **Y > Options** has two switches: **L grip + Menu** chooses between unit control and the plain unit camera (UnitControl in controllers.ini), and **Sword swings** turns the motion control off (SwordSwings). If the sword points too far forward or back in your hand, set SwordTilt in controllers.ini to a number of degrees, for example 20 or -20. In session.log look for “Unit control” and “Sword”. If the button only gives the unit camera, the message in the headset names the missing mod.
+
+Not in VR yet: the mod's command mode for ordering the rest of the army, and the aiming screen for artillery.
+
+**Shoulder view** works in Full VR. Select a friendly unit and press **Insert** on the keyboard, or left grip + Menu when unit control is off or not installed. The camera follows the first selected unit in card order, about 3.5 game metres behind its centre along your starting line of sight and 2.85 m above the unit or ground (2.2 m outside Paired). Push the right stick up or down to raise or lower the camera while it stays locked on. Head movement and paired eye spacing temporarily use life size. Look around freely. The camera tracks the formation centre, so tall monsters and flying units can feel different from infantry. Insert again restores your view. If the unit dies or disappears, tracking ends automatically.
 
 **Live HUD** starts on in Paired. Press **Ctrl + Alt + Y** to compare it with the original HUD during a slow turn. Set LiveHud=0 in [VR] to start with the original. The unit bar, portrait, spell panel, stats and minimap use the latest available game image when their bounds are known. Wrist crops use that same image. The eye shader draws the panels at common screen coordinates and keeps the battlefield stereo. It reuses the current capture even when a camera match fails.
 
@@ -135,7 +157,7 @@ Paired uses the battle script for both camera positions. With alternating eyes e
 
 1. Wake both controllers and enter VR with **Ctrl + Space**. Release both sticks. The **left stick** moves the camera relative to your view. Move the **right stick** sideways to turn, up to climb and down to descend.
 2. Hold the left controller in front of you, slightly below eye level, and tap **left Y**. The menu floats above that grip and faces you. Point the right controller at a tile. A gold dot marks the aim point and the highlighted tile is the target. Squeeze the **right trigger** and release it for each change.
-3. Select the camera, gamepad, crosshair, book, sliders or beetle icon on the left. The book shows both controllers with a label for every button. Commands in brackets need the left grip, which has the same colour. The sliders open Options: see-through unit bar, start battles in VR, HUD lock and reset, scene detail and filter, stereo mode, both eyes, live HUD and minimap. The camera tab controls the view. **Recenter** resets travel and heading, so face forward first. The controller tab lets you change how the sticks work. Click a tile repeatedly to cycle its choices. Close with **Y**, then centre both sticks.
+3. Select the camera, gamepad, crosshair, book, sliders or beetle icon on the left. The book shows both controllers with a label for every button. Commands in brackets need the left grip, which has the same colour. The sliders open Options: see-through unit bar, start battles in VR, HUD lock and reset, left grip + Menu, sword swings, scene detail and filter, live HUD and both eyes. The camera tab controls the view. **Recenter** resets travel and heading, so face forward first. The controller tab lets you change how the sticks work. Click a tile repeatedly to cycle its choices. Close with **Y**, then centre both sticks.
 4. **Hold left grip** to turn and change height with the left stick. The right stick is idle while the grip is held by default. Choose **Hold modifier** for left grip or none. Saved Y or trigger stick modifiers now use grip. Each stick can move, turn and lift, or do nothing. The pair labelled Held applies while holding the modifier.
 5. Hold **left stick click** while moving for 2.5x horizontal travel with the stick or keyboard WASD. Release for normal speed. Height and turning are unchanged. Use **Y > Gamepad > Cursor** to switch between mouse and Touch. New layouts start in Touch. Previously saved cursor choices are preserved. The layout, cursor choice and spell setting save to BattlefieldVR/controllers.ini when changed. **Y → crosshair → Reset controls** restores the default controls. This file is separate from settings.ini and survives updates and removal.
 
@@ -171,6 +193,20 @@ The Camera poses log records the request rate, the rate of commands processed by
 **Ctrl + Alt + O** toggles experimental draw rotation. It starts off because of visual artifacts reported in 0.23.0. Automatic camera matching stays on. When the main draw matches the validated camera layout, the add-on supplies a private copy of the camera constants with the latest available orientation, keeping the scene camera position and lens. It measures the direction bound at that draw by [copying the GPU buffer](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-copyresource). Other passes can bind different cameras. Watch for mismatched terrain, shadows, particles, HUD or targeting. If they separate, turn draw rotation off or set LateView=0. Script updates and gameplay still run on the game's own schedule.
 
 **Ctrl + Alt + K** switches between automatic scene camera matching and Lua only. When the matrix passes validation, the add-on uses the same frame's orientation for reprojection. TurnBlendMs=0 disables the earlier experiment with linear [camera moves](https://chadvandy.github.io/tw_modding_resources/WH3/battle/battle_camera.html#function:camera:move_to). No matrix means the add-on could not measure rendered turns. Use defaults including PoseLag=0, live look, fresh frames, motion correction, streaming and a shared view. Check the Motion, Scene and Frame budget lines in BattlefieldVR/session.log. Check pointer alignment after turning as the input path still uses script poses.
+
+### The campaign map
+
+The campaign script starts by itself when a single-player campaign loads. The controls are those of a battle, without the unit camera, the wrist wheels and the panel handles. Ctrl + Alt + Z switches between two cameras and depth from one camera. If the two cameras cannot be matched within six seconds, the mod changes to depth by itself and writes the reason to session.log on lines that begin with "Campaign". CampaignScale in the [VR] section of settings.ini sets how large the map feels. It is 8 unless you add the line, and a higher number makes the map smaller.
+
+On the campaign map the laser carries the game's own cursor, for example a sword over an enemy that your army can attack or a skull for attrition. Hold the laser on the target for a moment, because the game decides which one to show. If the game has no cursor to show, the usual dot stays. The cursor size in the game's settings also sets how sharp it looks in the headset. Medium or Large is clearer than Small.
+
+The army panel covers the middle of the game's own screen, even though the headset shows it elsewhere. When you point at the map behind it, the panel slides away so that the game can see your target. It returns when you point somewhere else.
+
+The laser ends where it meets the ground, and a ring lies there. The add-on follows the laser through the depth of the picture on show, so hills, walls and armies count as well. Without depth it assumes level ground below you. The ring is red with a cross where the game still has a button or picture on its own screen that the headset shows elsewhere. Empty parts of a panel count as map. The Range setting of the laser only matters in battle.
+
+A left click on a settlement's name, on a card in the lists at the top right, on an icon on the minimap or on a zoom button moves the view to that place. You keep your direction, and your height above the ground stays between 8 and 28 map units. The flag above an army on the map only selects it. The first sixty different things you click are written to session.log on lines that begin with "Clicked", which helps if a card does not take you anywhere.
+
+Click the padlock beside a panel to unlock the campaign interface. The padlock appears while a lord, army or settlement is selected. **Y → Options → HUD layout** unlocks it at any time. Drag the striped handle to move a panel, and use minus and plus for its size. The headset moves the picture of the panel only, so the game's own screen stays as it was.
 
 ### Arranging the battle HUD
 
@@ -235,7 +271,7 @@ Keep the game focused. If nothing appears, check for “Touch action bindings”
 
 | Shortcut | Action |
 | --- | --- |
-| Insert | Enter or leave shoulder view on a selected unit in Full VR. On the controllers press left grip + Menu. |
+| Insert | Enter or leave shoulder view on a selected unit in Full VR. Also leaves unit control. |
 | Ctrl + Alt + M | Start or stop Partial VR with desktop pointing and separate sticks or scroll input. |
 | Ctrl + Alt + V | Start or stop Partial VR with Xbox gamepad controls. |
 | Ctrl + Alt + N | In Paired, compare battle clock with pose clock. In other modes, toggle camera pose streaming. |
@@ -371,7 +407,7 @@ The first build downloads checksum-pinned sources for [OpenVR 2.12.14 headers an
 
 The tests use a simulated battle API, a native-to-Lua file exchange, D3D11 WARP pixel readback, a mock OpenXR session with Touch actions, a two-eye 3840 × 4080 render, the add-on's whole frame loop with the shipped Lua script on a synthetic battlefield, the rebuilt eye compared with true renders from that eye, DLL export checks, PFH5 pack inspection and an isolated installer fixture. They do not launch the game or exercise a physical headset. The installer test reads local Steam and runtime information when available.
 
-- **dist/WH3VR-Gaze-of-the-Gods-0.42.0-alpha-win64.zip** contains Setup, the README, this guide, the change log, a playtest checklist, the roadmap, the clarity investigation and third-party notices.
+- **dist/WH3VR-Gaze-of-the-Gods-0.47.1-alpha-win64.zip** contains Setup, the README, this guide, the change log, a playtest checklist, the roadmap, the clarity investigation and third-party notices.
 - **dist/WH3VR-Gaze-of-the-Gods-source.zip** contains the repository sources.
 - **dist/SHA256SUMS.txt** contains SHA-256 hashes for the installer and both archives.
 

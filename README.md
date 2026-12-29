@@ -7,7 +7,7 @@ Play **Total War: WARHAMMER III** battles in full 3D VR with motion controls (th
 
 Look around with your head, fly over the armies, and give orders with a laser pointer. Drop to shoulder height behind any unit. Look at the ring of magic behind your hand to open its spells.
 
-**This is an early alpha, made by a fan.** It works in single-player battles. The campaign map stays on your monitor.
+**This is an early alpha, made by a fan.** It works in single-player battles. The **campaign map** and **fighting as one unit** have just been added and are still first versions.
 
 ## Download
 
@@ -39,25 +39,25 @@ Windows may warn you because the installer is not signed: choose **More info > R
 1. Connect your headset. With Virtual Desktop, choose VDXR as the OpenXR runtime.
 2. Start a single-player custom battle and wait until you can deploy your units.
 3. Press **Ctrl + Space** on the keyboard, or hold the **left grip and click the left stick**. Do the same to leave VR.
-4. 
+
 **Features**
 
 6 different levels of VR for comfort and performance:
 
 Recommended - Full stereoscopic VR mode dual eyes every frame (3D looks the best and smoothest, requires a powerful GPU) **Ctrl + Spacebar**
  
-Virtual desktop mode, with updated controls **ctrl+ m**
+Virtual desktop mode, with updated controls **Ctrl + Alt + M**
  
-Partial VR mode (like virtual desktop but with more controls available) - **Ctrl + f **
+Partial VR mode (like virtual desktop but with more controls available) - **Ctrl + Alt + F**
  
- VR mode flat (better performance)) **ctrl + z** toggles 3D eye modes
+ VR mode flat (better performance) **Ctrl + Alt + Z** toggles 3D eye modes
  
   VR mode depth estimate (better performance, with some 3D depth)
   
  VR mode dual eyes (worst performance, but better compatibility)
 
 
-<img width="960" height="820" alt="controls2" src="https://github.com/user-attachments/assets/8869d5a9-f949-4311-bbdc-77bf3008cec2" />
+![Every button on both controllers](docs/controls.png)
 
 
 - **Fly** with the left stick. **Turn and change height** with the right stick.
@@ -66,8 +66,8 @@ Partial VR mode (like virtual desktop but with more controls available) - **Ctrl
 - **Look at the blue ring** behind a hand to open its wheel: abilities on the left, magic on the right.
 - **Hold X and click a number** above the unit cards to make a unit group. Click the number to select it.
 - **Tap Menu** to show ranges and orders, and again to hide them.
-- **Left grip + Menu** drops you to shoulder height behind the selected unit.
-- 
+- **Left grip + Menu** takes control of the selected unit, or drops you to shoulder height behind it. See **Fight as one unit** below.
+
 Choose to control with VR controllers, ghostly God hands or hidden hands.
 <img width="1307" height="1467" alt="image" src="https://github.com/user-attachments/assets/23198d19-c7c0-4fce-b48b-5c7f1332154e" />
 
@@ -93,6 +93,24 @@ Hold up both hands in front of you to unroll the mini map
 <img width="1288" height="1317" alt="image" src="https://github.com/user-attachments/assets/a33e1097-3283-4e0b-ba5a-2b7dbe58caf9" />
 
 
+### Fight as one unit
+
+With two more mods you can play one of your own men in third or first person: [Derpy's Third-Person Battles](https://steamcommunity.com/sharedfiles/filedetails/?id=3822187184) and [memreader Plus](https://steamcommunity.com/sharedfiles/filedetails/?id=3811098873). Subscribe to both and tick them in the game's launcher.
+
+![The buttons while you control a unit](docs/unit-controls.png)
+
+1. Select a unit in battle and press **left grip + Menu**. Do the same to leave it.
+2. **Walk** with the left stick, towards where you look. Click the stick to sprint. **Turn** with the right stick, and push it up or down to come closer or step back.
+3. **Swing your right hand** to strike. Raise the sword and hold it for a moment, and the next blow is a heavy one.
+4. **Guard** with the left grip, or hold the sword across your face. Do it just before a blow lands to parry it.
+5. **Click the right stick** for first person. **B** changes between melee and ranged. Aim shots with the laser and pull the right trigger.
+
+Make some room around you first, and use the wrist straps.
+
+### On the campaign map
+
+Load a single-player campaign and start VR on the map in the same way. The sticks, the laser, the right trigger and the right grip or A work as in battle: select an army with the trigger, then send it with the grip. **Hold the right stick in** to see the whole screen flat, which is the easiest way to read small text. Screens such as diplomacy or technology appear flat by themselves. Start VR again after a battle has loaded or ended. A ring on the ground marks the exact spot that a click will hit. If it is red with a cross, turn your head a little first. Click the name of a settlement or the card of an army to go there. If a panel is hard to see, click the padlock beside it and drag it by the striped handle.
+
 ## If something is wrong
 
 - **It feels uncomfortable:** stop straight away with Ctrl + Space.
@@ -109,10 +127,10 @@ The [full guide](GUIDE.md) covers every setting. To report a problem, open an [i
 
 ## For developers
 
-A Lua battle script moves the game camera, and a ReShade add-on in C++ builds the picture for both eyes and sends it to OpenXR. Build it with `build.ps1`. See the [guide](GUIDE.md#build-and-test), [change log](CHANGELOG.md) and [roadmap](ROADMAP.md).
+Lua scripts move the game camera, and a ReShade add-on in C++ builds the picture for both eyes and sends it to OpenXR. Build it with `build.ps1`. See the [guide](GUIDE.md#build-and-test), [change log](CHANGELOG.md) and [roadmap](ROADMAP.md).
 
 ## Credits
 
-Built with [ReShade](https://github.com/crosire/reshade), [OpenXR](https://github.com/KhronosGroup/OpenXR-SDK) and [OpenVR](https://github.com/ValveSoftware/openvr). The Quest controller models are simplified from [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles). Much of the code was written with the help of Chat GPT Astra 6.3 and Claude Opus 5.6 around 50/50/
+Unit control works through [Derpy's Third-Person Battles](https://github.com/DerpyNewb/derpy-third-person-battles) by DerpyNewb and [memreader Plus](https://github.com/PKozdra/memreader_plus) by PKozdra, both under the MIT licence. They are separate mods and are not included here. Built with [ReShade](https://github.com/crosire/reshade), [OpenXR](https://github.com/KhronosGroup/OpenXR-SDK) and [OpenVR](https://github.com/ValveSoftware/openvr). The Quest controller models are simplified from [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles). Much of the code was written with the help of Chat GPT Astra 6.3 and Claude Opus 5.6 around 50/50/
 
 This is an unofficial, free fan project. It is not made or endorsed by Creative Assembly, SEGA or Games Workshop, and it contains none of the game's files. Total War, WARHAMMER and their logos belong to their owners.

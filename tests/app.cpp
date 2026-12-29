@@ -21,6 +21,7 @@ ID3D11Device* gpu;
 ComPtr<ID3D11Texture2D> chain[2];int made=0,events=0;
 int layers=0,ended=0;bool begun=false;XrTime display=1000000000;
 float lean=0,turnHead=0;
+int shakes=0;
 XrResult XRAPI_CALL needs(XrInstance,XrSystemId,XrGraphicsRequirementsD3D11KHR* out) {
     ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> a;DXGI_ADAPTER_DESC d{};
     gpu->QueryInterface(IID_PPV_ARGS(&dx));dx->GetAdapter(&a);a->GetDesc(&d);
@@ -36,6 +37,7 @@ FAKE(xrSuggestInteractionProfileBindings,(XrInstance,const XrInteractionProfileS
 FAKE(xrAttachSessionActionSets,(XrSession,const XrSessionActionSetsAttachInfo*),)
 FAKE(xrCreateActionSpace,(XrSession,const XrActionSpaceCreateInfo*,XrSpace*),)
 FAKE(xrSyncActions,(XrSession,const XrActionsSyncInfo*),)
+FAKE(xrApplyHapticFeedback,(XrSession,const XrHapticActionInfo*,const XrHapticBaseHeader*),++shakes)
 FAKE(xrGetActionStateBoolean,(XrSession,const XrActionStateGetInfo*,XrActionStateBoolean*),)
 FAKE(xrGetActionStateVector2f,(XrSession,const XrActionStateGetInfo*,XrActionStateVector2f*),)
 FAKE(xrGetActionStatePose,(XrSession,const XrActionStateGetInfo*,XrActionStatePose*),)
@@ -98,16 +100,17 @@ struct TestRuntime : stub::Runtime {
 // and returns the camera which the next draw would use.
 struct Script {
     HANDLE in=nullptr,out=nullptr;PROCESS_INFORMATION child{};
-    Script() {
+    Script(const wchar_t* name=L"battle.lua") {
         SECURITY_ATTRIBUTES sa{sizeof sa,nullptr,TRUE};HANDLE r1,w1,r2,w2;
         assert(CreatePipe(&r1,&w1,&sa,0) && CreatePipe(&r2,&w2,&sa,0));
         SetHandleInformation(w1,HANDLE_FLAG_INHERIT,0);SetHandleInformation(r2,HANDLE_FLAG_INHERIT,0);
         STARTUPINFOW s{};s.cb=sizeof s;s.dwFlags=STARTF_USESTDHANDLES;s.hStdInput=r1;s.hStdOutput=w2;s.hStdError=GetStdHandle(STD_ERROR_HANDLE);
-        wchar_t cmd[]=L"lua.exe ..\\..\\tests\\battle.lua";
+        std::wstring line=std::wstring(L"lua.exe ..\\..\\tests\\")+name;wchar_t cmd[80];wcscpy(cmd,line.c_str());
         assert(CreateProcessW(fs::absolute(L"build\\lua.exe").c_str(),cmd,nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,L"build\\test",&s,&child));
         CloseHandle(r1);CloseHandle(w2);in=w1;out=r2;
     }
     ~Script() {CloseHandle(in);WaitForSingleObject(child.hProcess,2000);CloseHandle(out);CloseHandle(child.hProcess);CloseHandle(child.hThread);}
+    void say(const char* text) {DWORD got;WriteFile(in,text,DWORD(strlen(text)),&got,nullptr);}
     void tick(double time,V& p,V& f) {
         char s[160];int n=sprintf(s,"%.6f\n",time);DWORD got;WriteFile(in,s,n,&got,nullptr);
         std::string line;char c;
@@ -127,7 +130,8 @@ int main(int argc,char**) try {
     fs::copy_file("mod/settings.ini",app.link.folder/"settings.ini");
     WritePrivateProfileStringW(L"VR",L"StereoMode",L"3",(app.link.folder/"settings.ini").wstring().c_str());
     WritePrivateProfileStringW(L"VR",L"MaxEyePercent",L"100",(app.link.folder/"settings.ini").wstring().c_str());
-    Script script;
+    auto first=std::make_unique<Script>();
+    auto* script=first.get();
     TestRuntime rt;
     rt.window=CreateWindowW(L"STATIC",L"test",WS_POPUP,0,0,320,200,nullptr,nullptr,nullptr,nullptr);
     testWindow=rt.window;
@@ -142,7 +146,7 @@ int main(int argc,char**) try {
         ++frames;display+=11111111;time+=1./90;
         lean=.05f*std::sin(frames*.05f);turnHead=.25f*std::sin(frames*.03f);
         int calls=chance(9)?0:chance(9)?2:1;
-        for(int i=0;i<calls;i++) script.tick(time+i*.002,p,f);
+        for(int i=0;i<calls;i++) script->tick(time+i*.002,p,f);
         if(f.dot(f)>.5f) {
             b.draw(p,f,frames*.06f);
             float m[264]{};auto a=b.axes(f);
@@ -158,7 +162,7 @@ int main(int argc,char**) try {
         b.settle();testTime+=11;
     };
     rt.depth=b.zv.Get();
-    for(int i=0;i<4;i++) script.tick(time,p,f);
+    for(int i=0;i<4;i++) script->tick(time,p,f);
     app.launch(&rt,Mode::VR);
     auto eyes=[&](const char* tag) {
         std::vector<BYTE> out[2];
@@ -226,6 +230,187 @@ int main(int argc,char**) try {
         k={};assert(!k.wants(true,0,t) && !k.wants(false,0,t));        // Already hidden by the player
         k.user=true;assert(!k.wants(true,1,t));
         puts("PASS  unit camera hides the interface with K, checks it and restores it");
+    }
+#include "unit.h"
+    // The campaign map with its own script, lens and camera rules. The game's
+    // coordinates may have another origin or a mirrored axis, so try those too.
+    b.ty=halfTan(campaignFov);b.tx=b.ty*b.W/b.H;
+    for(int kind=0;kind<4;++kind) {
+        // 3: the first big draw of the frame holds something else.
+        const V origin=kind==1?V{5,.8f,-7}:V{};const bool mirror=kind==2;
+        Script map(L"campaign.lua host");SceneView::skipDraws=0;
+        for(int i=0;i<4;i++) map.tick(time,p,f);
+        ComPtr<ID3D11Buffer> other;b.d->CreateBuffer(&bd,nullptr,&other);
+        int worst=0;
+        auto turn=[&] {
+            MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+            ++frames;display+=11111111;time+=1./90;
+            lean=.05f*std::sin(frames*.05f);turnHead=.25f*std::sin(frames*.03f);
+            const int calls=chance(5)?0:chance(5)?2:1;
+            for(int i=0;i<calls;i++) map.tick(time+i*.002,p,f);
+            b.draw({p.x-300,p.y+16,p.z-186},f,frames*.06f);
+            V at=p+origin,to=f;auto a=b.axes(f);
+            if(mirror) {at.z=-at.z;to.z=-to.z;a.right.z=-a.right.z;a.up.z=-a.up.z;}
+            float m[264]{};
+            auto row=[&](int i,V v,float s,float o){m[4*i]=v.x*s;m[4*i+1]=v.y*s;m[4*i+2]=v.z*s;m[4*i+3]=-v.dot(at)*s+o;};
+            row(10,a.right,1/b.tx,0);row(11,a.up,1/b.ty,0);row(12,to,b.za,b.zb);row(13,to,1,0);
+            b.ctx->UpdateSubresource(matrix.Get(),0,nullptr,m,0,0);
+            b.ctx->OMSetRenderTargets(1,b.rtv.GetAddressOf(),b.dsv.Get());
+            if(sampleThread.load() && app.xr) {
+                if(kind==3) {b.ctx->VSSetConstantBuffers(0,1,other.GetAddressOf());app.sceneView.sample(b.ctx.Get(),gpu);}
+                b.ctx->VSSetConstantBuffers(0,1,matrix.GetAddressOf());app.sceneView.sample(b.ctx.Get(),gpu);
+            }
+            b.ctx->OMSetRenderTargets(0,nullptr,nullptr);
+            capture(&rt,nullptr,{reinterpret_cast<uint64_t>(b.rtv.Get())},{});
+            b.settle();testTime+=11;
+            if(app.mode==Mode::Idle) throw std::runtime_error("Campaign VR stopped. See session.log");
+        };
+        made=events=0;
+        app.launch(&rt,Mode::VR);
+        for(int i=0;i<90 || (i<400 && !app.paired.pairs);++i) turn();
+        assert(app.cfg.campaign && app.cfg.fov==campaignFov && app.cfg.scale==8 && app.cfg.stereo==3);
+        assert(app.flipped==mirror && app.xr->renderer.sync.active);
+        const int before=app.paired.synced;
+        for(int i=0;i<200;i++) {turn();worst=std::max(worst,app.submits?0:1);}
+        printf("   campaign %d | both eyes new %d of 200 | spacing %.3f | offsets %d | heights hidden %d | eye difference %.1f\n",kind,app.paired.synced-before,app.paired.spacing,app.paired.offsets,app.paired.hiddenHeights,eyes("campaign"));
+        assert(app.paired.synced-before>=190 && (!app.paired.spacing || std::abs(app.paired.spacing-.512f)<.03f) && app.paired.offsets==(kind==1?1:0));
+        assert(app.renderedHud()==1);
+        // Forget how far the replies are off, as when they come too late to be
+        // compared at first. It has to be noticed before the next jump.
+        if(kind==1) {assert(app.paired.shift.dot(app.paired.shift)>20);app.paired.shift={};}
+        {
+            // A laser from the hand, well below and beside the eyes. The map
+            // is flat at -16 here, with blocks on it. The next picture comes
+            // from either eye, so half their distance is the best possible.
+            auto& w=app.xr->wrist;
+            // The picture sits a little higher in the headset by choice.
+            const int lifted=app.cfg.hudLift;app.cfg.hudLift=0;
+            const float floor=-16+origin.y;
+            double now=0,before=0,worstNow=0;int found=0,tried=0,open=0;
+            for(int i=0;i<140;i++) {
+                turn();
+                const Pose head=centre(app.xr->views);
+                const float swing=.55f*std::sin(i*.045f);
+                w.rayStart=head.pos+V{.24f,-.32f,-.18f};
+                w.ray=V{swing,-.62f-.12f*std::cos(i*.07f),-1}.unit();
+                Pointer flat;const Pointer at=app.pointAtMap(head,flat);
+                const auto* pic=app.xr->renderer.depthFrame();
+                if(i<20) continue;
+                ++tried;
+                if(!app.onGround || !pic || app.aim!=Aim::Scene) continue;
+                ++found;
+                if(std::abs(app.ground.height-floor)>.12f) continue; // On a block.
+                ++open;
+                if(mirror || kind==1) continue;
+                const V eye=vec(app.xr->views[app.xr->renderer.sync.drawn].pose.position);
+                auto world=[&](V d) {return battlefield(app.battleBase,app.rig.local(d),app.cfg.sign);};
+                const V start=pic->camera.pos+world(w.rayStart-eye)*8.f,dir=world(w.ray);
+                const V truth=start+dir*((floor-start.y)/dir.y);
+                const Pointer old=pointAt(app.xr->renderer.frames[0],app.xr->views,app.cfg,app.rig.yaw,w.rayStart,w.ray,&app.xr->renderer);
+                turn();
+                auto a=b.axes(f);
+                auto clicked=[&](Pointer q) {
+                    const V d=f+a.right*((2*q.x-1)*b.tx)+a.up*((1-2*q.y)*b.ty);
+                    V e=p+d*((floor-p.y)/d.y)-truth;return std::sqrt(e.dot(e));
+                };
+                now+=clicked(at);before+=clicked(old);worstNow=std::max(worstNow,double(clicked(at)));
+            }
+            printf("   laser on the map | found %d of %d, %d on open ground\n",found,tried,open);
+            if(!kind || kind==3) printf("   clicks off by %.3f, worst %.3f | with a fixed range %.3f\n",now/open,worstNow,before/open);
+            assert(found>=tried*9/10 && open>=tried/3);
+            if(!kind || kind==3) assert(now/open<.42 && worstNow<1.1 && before/open>1.5);
+            // Straight up there is no map, and nothing pretends that there is.
+            w.ray={0,.5f,-.8f};Pointer flat;
+            for(int i=0;i<6;i++) {turn();w.rayStart=centre(app.xr->views).pos;w.ray={0,.5f,-.8f};app.pointAtMap(centre(app.xr->views),flat);}
+            assert(!app.onGround);
+            app.cfg.hudLift=lifted;
+        }
+        {
+            // A click on the card of an army takes both eyes there together.
+            // Pictures that belong to the old place are never shown as new.
+            map.say("card\n");
+            const int clicks=app.mapClick.serial;
+            app.noteClick(0,1,{.9f,.25f},Aim::Panel,1000);app.noteClick(1,1,{.9f,.25f},Aim::Panel,1100);
+            app.noteClick(1,0,{.901f,.25f},Aim::Panel,1150);
+            assert(app.mapClick.serial==clicks+1 && app.mapClick.slot==1);
+            // A drag, a long press and the other button are not clicks.
+            app.noteClick(0,1,{.2f,.2f},Aim::Scene,2000);app.noteClick(1,0,{.4f,.2f},Aim::Scene,2100);
+            app.noteClick(0,1,{.2f,.2f},Aim::Scene,3000);app.noteClick(1,0,{.2f,.2f},Aim::Scene,4000);
+            app.noteClick(0,2,{.2f,.2f},Aim::Scene,5000);app.noteClick(2,0,{.2f,.2f},Aim::Scene,5100);
+            assert(app.mapClick.serial==clicks+1);
+            const int updates=app.paired.synced,resyncs=app.paired.recoveries;
+            for(int i=0;i<60;i++) turn();
+            const float gone=std::hypot(p.x-520,p.z-430),up=app.mapHeight({});
+            printf("   to an army | %.1f away at height %.1f | new pictures %d of 60 | resyncs %d\n",gone,up,app.paired.synced-updates,app.paired.recoveries-resyncs);
+            assert(gone<45 && app.xr->renderer.sync.active && app.paired.synced-updates>=45);
+            assert(!app.cfg.tactical && app.paired.recoveries==resyncs);
+            V off=app.paired.shift-V{origin.x,0,origin.z};off.y=0;
+            printf("   replies shifted by %.2f %.2f, learned %d times\n",app.paired.shift.x,app.paired.shift.z,app.paired.shifts);
+            assert(off.dot(off)<.05f && app.paired.shifts==(kind==1?2:0));
+        }
+        // Fly. Height sets the speed, and the ground and the sky set limits.
+        const float start=app.rig.offset.y;
+        app.rig.offset.y=-50;for(int i=0;i<20;i++) turn();
+        const float low=app.mapHeight({});assert(app.rig.offset.y>-20 && low>=4.1f && low<9);
+        app.rig.offset.y=500;for(int i=0;i<20;i++) turn();
+        assert(app.mapHeight({})<125);
+        app.rig.offset.y=start;for(int i=0;i<40;i++) turn();
+        assert(app.xr->renderer.sync.active);
+        // A screen that covers the map appears flat, and stereo returns after it.
+        map.say("flat\n");for(int i=0;i<40;i++) turn();
+        assert(app.cfg.tactical && app.cfg.overview && app.flatScene);
+        map.say("map\n");for(int i=0;i<120;i++) turn();
+        assert(!app.cfg.tactical && !app.cfg.overview && app.xr->renderer.sync.active);
+        app.stop("Campaign part complete");
+    }
+    {
+        // Looking level from high up turns into the flattest view it can have.
+        for(float h:{5.f,12.f,60.f,110.f}) for(float down:{-.6f,0.f,.3f,.9f}) {
+            Basis look=level(V{.3f,-std::sin(down),std::cos(down)}.unit()),got=campaignLook(look,h);
+            assert(got.forward.y<0 && std::abs(got.forward.dot(got.forward)-1)<1e-4f && got.forward.y>-.9993f);
+            assert(std::abs(got.forward.x*look.forward.z-got.forward.z*look.forward.x)<1e-4f);
+            const float range=h*std::sqrt(1-got.forward.y*got.forward.y)/-got.forward.y;
+            assert(range<=std::max(50.f,3*h)*1.001f);
+            if(down==.9f) assert(got.forward.dot(look.forward)>.99999f);
+        }
+        assert(campaignLook(level(V{0,-.99999f,.004f}.unit()),12).forward.y>-.9995f);
+        HudRegions r;
+        assert(r.parse(" HUD 1920 1080 2 5 0 0 192 108 6 960 540 96 54") && std::abs(r.boxes[3].x-.5f)<1e-5f && r.boxes[0].w>.09f && !r.boxes[1].valid());
+        assert(r.group[0]==5 && r.group[3]==6 && !r.moved);
+        assert(!r.parse(" HUD 1920 1080 2 0 0 0 192 108 1 960 540 9600 54") && !r.parse(" HUD 1920 1080 9 0 0 0 1 1") && r.parse(" HUD 1920 1080 0"));
+        assert(!r.parse(" HUD 1920 1080 1 7 0 0 192 108"));
+        // End turn in the corner, its tooltip beside it and a list that stays.
+        assert(r.parse(" HUD 1000 1000 3 2 900 800 100 200 2 700 700 190 90 6 0 100 50 50"));
+        HudLayout l=Controls::mapPlaces();l[2]={-200,-100,150};
+        auto panels=r.arrange(l);
+        const auto& p=panels[2];
+        assert(r.moved && p.valid() && !panels[0].valid() && std::abs(p.x+p.w-.8f)<1e-5f && std::abs(p.y+p.h-.9f)<1e-5f && std::abs(p.w-.15f)<1e-5f && std::abs(p.h-.3f)<1e-5f);
+        Pointer game;
+        assert(r.find({.725f,.75f},game) && std::abs(game.x-.95f)<1e-4f && std::abs(game.y-.9f)<1e-4f);
+        auto back=r.show(game);assert(std::abs(back.x-.725f)<1e-4f && std::abs(back.y-.75f)<1e-4f);
+        // The tooltip keeps its place beside the button, at the same size.
+        back=r.show({.88f,.78f});assert(std::abs(back.x-(.8f-.12f*1.5f))<1e-4f && std::abs(back.y-(.9f-.22f*1.5f))<1e-4f);
+        assert(r.find({.02f,.12f},game) && std::abs(game.x-.02f)<1e-5f && !r.find({.95f,.9f},game));
+        // Grab it, drag it, size it, and keep it apart from the battle panels.
+        Controls c;c.locked=false;c.hud[2]={11,22,120};c.useMap(true);
+        assert(c.hud[2].x==-70 && c.map);c.hud=l;
+        for(auto& q:panels) {q.resizeStrip(125);q.fixed=false;}
+        CardDrag drag;bool save=false;
+        drag.update(c,panels,{.5f,.5f},false,true,save);
+        const float u=panels[2].unit(),top=panels[2].bottom()-panels[2].strip*.5f,edge=panels[2].edge();
+        assert(drag.update(c,panels,{edge-2*u,top},true,true,save) && drag.dragging);
+        drag.update(c,panels,{edge-2*u-.1f,top-.05f},true,true,save);assert(c.hud[2].x==-300 && c.hud[2].y==-150);
+        drag.update(c,panels,{},false,true,save);assert(save);save=false;
+        drag.update(c,panels,{edge-4.5f*u,top},true,true,save);assert(c.hud[2].scale==155);
+        // An earlier run of this test leaves its own places behind.
+        fs::remove(app.link.folder/"map.ini");
+        const auto file=(app.link.folder/"map.ini").wstring();
+        assert(c.save(file));Controls d;d.load(file);
+        assert(!d.map && d.hud[2].x==0 && d.away[2].x==-300 && d.away[2].scale==155 && d.away[1].x==70);
+        c.useMap(false);assert(c.hud[2].x==11 && c.save(file));d.load(file);
+        assert(d.hud[2].x==11 && d.hud[2].scale==120 && d.away[2].x==-300);
+        d.useMap(true);assert(configure(d,Command::ResetCards) && d.hud[2].x==-70 && d.away[2].x==11);
+        puts("PASS  campaign map in stereo with its own lens, limits, flat screens and unknown origin or axes");
     }
     // Each battle writes a new stamp. VR opens by itself only when asked to.
     auto stamp=[&](const char* text) {

@@ -19,6 +19,8 @@ $cl = "$vc\bin\Hostx64\x64\cl.exe"
 $fxc = "$kit\bin\$ver\x64\fxc.exe"
 Invoke-Compiler $fxc @('/nologo','/T','ps_5_0','/E','DesktopPS','/Vn','bvr_desktop','/Fh','build\desktop.h','src\project.hlsl')
 Invoke-Compiler $fxc @('/nologo','/T','cs_5_0','/E','CS','/Vn','bvr_late','/Fh','build\late.h','src\lateview.hlsl')
+Invoke-Compiler $fxc @('/nologo','/T','ps_5_0','/E','TracePS','/Vn','bvr_trace','/Fh','build\trace.h','src\trace.hlsl')
+Invoke-Compiler $fxc @('/nologo','/T','ps_5_0','/E','PaintPS','/Vn','bvr_paint','/Fh','build\paint.h','src\trace.hlsl')
 foreach ($stage in 'vs','ps') {
     Invoke-Compiler $fxc @('/nologo','/T',"$($stage)_5_0",'/E',$stage.ToUpper(),'/Vn',"bvr_$stage",'/Fh',"build\$stage.h",'src\project.hlsl')
     Invoke-Compiler $fxc @('/nologo','/T',"$($stage)_5_0",'/E',$stage.ToUpper(),'/Vn',"bvr_tracked_$stage",'/Fh',"build\tracked_$stage.h",'src\tracked.hlsl')

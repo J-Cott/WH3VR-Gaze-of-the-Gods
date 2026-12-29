@@ -17,6 +17,8 @@ struct CardAction {
         set(p.x,p.y);slot=kind==TouchTaps::Next?-2:-1;
     }
     void shoulder() {set();slot=-3;}
+    void control() {set();slot=-4;}   // Take or leave the selected unit
+    void adopt() {set();slot=-5;}     // It was taken with the keyboard
     void spell(int index,int revision) {set();slot=index;token=revision;}
 };
 // pose.txt is a latest-value mailbox. Lua can skip a pose or answer an
@@ -55,8 +57,40 @@ struct PosePipeline {
         return &ticket;
     }
 };
+// The controllers while one unit is under control. The script hands them to the
+// third-person mod in place of the keyboard and mouse.
+struct UnitDrive {
+    enum Button {Attack=1,Mode=2,Jump=4,Sprint=8,Block=16,Lock=32,View=64,Fly=128};
+    bool on=false,heavy=false;
+    int buttons=0,swings=0,pick=0,cast=0,place=0;
+    float x=0,y=0,zoom=0,yaw=0;
+    V hand{},point{0,0,1};
+    int print(char* out,size_t room,int seq) const {
+        const V p=point.unit();
+        return snprintf(out,room," U %d %.2f %.2f %.2f %.4f %.3f %.3f %.3f %.4f %.4f %.4f %d %d %d %d %d %d\n",
+            buttons,x,y,zoom,yaw,hand.x,hand.y,hand.z,p.x,p.y,p.z,swings,int(heavy),pick,cast,place,seq);
+    }
+};
+struct UnitState {
+    enum Flag {First=1,Ranged=2,Armed=4,Blocking=8,Single=16,Locked=32,Sprinting=64,CanJump=128,AbilityReady=256};
+    bool on=false;
+    int flags=0,health=0,stamina=0,ammo=-1,hits=0,hurts=0,slot=0;
+    float reach=0;
+    char ability[48]{};
+    bool has(Flag f) const {return (flags&f)!=0;}
+    bool parse(const char* text) {
+        UnitState s;
+        if(sscanf_s(text," UNIT %d %d %d %d %d %d %d %f %47s",&s.flags,&s.health,&s.stamina,&s.ammo,&s.hits,&s.hurts,
+                    &s.slot,&s.reach,s.ability,unsigned(sizeof s.ability))!=9) return false;
+        if(s.health<0 || s.health>100 || s.stamina<0 || s.stamina>100 || s.ammo<-1 || s.ammo>100 ||
+           !(s.reach>=0 && s.reach<=1000)) return false;
+        for(char& c:s.ability) if(c=='_') c=' ';
+        s.on=true;*this=s;return true;
+    }
+};
 struct Link {
     fs::path folder;
+    UnitDrive drive;
     int id=0,seq=0;
     ULONGLONG sent=0;
     char line[512]{};
@@ -77,7 +111,15 @@ struct Link {
     }
     void closeFiles() {shut(poseFile);shut(replyFile);}
     struct EyeRecord {int rig=0,side=0;V pos{};};
-    struct Reply {EyeRecord current{},prior{},older{},oldest{};int status=0,number=0,processed=0,ticks=0,misses=0,extra=0; float error=-1,dot=-1;SpellMap spells,abilities;UnitInfo info,tip;float barFade=1;bool menu=false;int ui=-1,groups=-1;bool groupsRead=false,chosen=false;Radar radar;int followId=0,followState=0,click=0,result=0;float terrain=0;HudRects panels{};CardRect bar{},army{};V observed{},base{},destination{};bool hasDestination=false;int moved=-1;};
+    struct Reply {EyeRecord current{},prior{},older{},oldest{};int status=0,number=0,processed=0,ticks=0,misses=0,extra=0; float error=-1,dot=-1;SpellMap spells,abilities;UnitInfo info,tip;float barFade=1;bool menu=false;UnitState unit;int ui=-1,groups=-1;bool groupsRead=false,chosen=false;Radar radar;int followId=0,followState=0,click=0,result=0;float terrain=0;HudRects panels{};CardRect bar{},army{};V observed{},base{},destination{};bool hasDestination=false;int moved=-1;
+        // Campaign map: height above which the camera started, its lowest
+        // height here, and the places of the interface.
+        bool campaign=false,flat=false,hasHeight=false,hasHud=false;
+        float height=0,floor=0;
+        HudRegions hud;
+    };
+    // Campaign: the camera of the last image that was recognised.
+    EyeRecord drawn{};
     void log(const char* fmt,...) const {
         if(folder.empty()) return;
         // Lua appends to the same log, so never deny other writers.
@@ -128,10 +170,12 @@ struct Link {
         auto pos=p.pos,dir=p.axes.forward;
         ++seq;
         char probe[64]{};
-        if(terrainAspect>0 && !s.overview && s.controls.laser.range==3 &&
+        if(s.campaign) {
+            if(mode==2) snprintf(probe,sizeof probe," %d %d %.6f",drawn.rig,drawn.side,drawn.pos.y);
+        } else if(terrainAspect>0 && !s.overview && s.controls.laser.range==3 &&
            pointer.x>=0 && pointer.x<1 && pointer.y>=0 && pointer.y<1) {
             // Camera-local right and up slopes per metre of forward travel.
-            float slope=std::tan(s.fov*.00872664626f)/(s.vertical?1.f:terrainAspect);
+            float slope=halfTan(s.fov)/(s.vertical?1.f:terrainAspect);
             int bytes=snprintf(probe,sizeof probe," %.6f %.6f %d",
                                (2*pointer.x-1)*slope*terrainAspect,(1-2*pointer.y)*slope,s.scale);
             if(bytes<=0 || bytes>=sizeof probe) probe[0]=0;
@@ -152,6 +196,12 @@ struct Link {
                        id,seq,mode,pos.x,pos.y,pos.z,dir.x,dir.y,dir.z,s.fov,s.sign,
                        action.serial,action.x,action.y,pointer.x,pointer.y,int(s.overview),
                        s.barLift,int(std::round(s.hudInset*1000)),s.controls.fadeBar?s.idleAlpha:100,s.groundClearance,action.slot,action.token,probe,layout,boxes[0].x,boxes[0].y,int(s.tactical),stereo,*stereo?(s.eyeClock?(s.freeEyes?15:14):13):s.paired()?12:s.activeBlend?100+s.activeBlend:11,seq);
+        // Lua keeps only the unit's own part back when it reads the pose.
+        if(n>0 && drive.on && mode==2 && !s.campaign) {
+            char part[160];
+            const int extra=drive.print(part,sizeof part,seq);
+            if(extra>0 && extra<int(sizeof part) && n-1+extra<int(sizeof line)) {memcpy(line+n-1,part,extra+1);n+=extra-1;}
+        }
         if(n<=0||n>=sizeof line) throw std::runtime_error("Camera packet too large");
         pending=DWORD(n);
         sent=GetTickCount64();
@@ -252,6 +302,13 @@ struct Link {
             if(auto data=strstr(reply," M ")) r.radar.parse(data);
             if(auto data=strstr(reply," H ")) r.tip.parseTip(data);
             r.menu=strstr(reply," GAMEMENU")!=nullptr;
+            if(auto data=strstr(reply," UNIT ")) r.unit.parse(data);
+            r.campaign=strstr(reply," CAMPAIGN")!=nullptr;
+            r.flat=strstr(reply," FLAT")!=nullptr;
+            if(auto data=strstr(reply," CAMP "))
+                r.hasHeight=sscanf_s(data," CAMP %f %f",&r.height,&r.floor)==2 &&
+                    std::abs(r.height)<1000 && std::abs(r.floor)<1000;
+            if(auto data=strstr(reply," HUD ")) r.hasHud=r.hud.parse(data);
             if(auto data=strstr(reply," UI ")) {
                 int shown=0;
                 if(sscanf_s(data," UI %d",&shown)==1 && (shown==0 || shown==1)) r.ui=shown;
@@ -274,7 +331,7 @@ struct Link {
             }
             if(auto data=strstr(reply," FOLLOW ")) {
                 int serial,state;
-                if(sscanf_s(data," FOLLOW %d %d",&serial,&state)==2 && serial>0 && state>=-2 && state<=1) {
+                if(sscanf_s(data," FOLLOW %d %d",&serial,&state)==2 && serial>0 && state>=-5 && state<=2) {
                     r.followId=serial;r.followState=state;
                 }
             }

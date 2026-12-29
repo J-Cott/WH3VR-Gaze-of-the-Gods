@@ -1,6 +1,56 @@
-# WH3VR - Gaze of the Gods 0.42.0 | Quest playtest
+# WH3VR - Gaze of the Gods 0.47.1 | Quest playtest
 
 Use a small single-player custom battle. Follow the installation and camera checks in GUIDE.md first. Leave the battle in deployment. Stop if you feel uncomfortable. Press **Ctrl + Space** to leave VR before exiting the battle. Use **Remove** in Setup before multiplayer.
+
+## Campaign map
+
+1. Load a single-player campaign save without unsaved progress. Put the headset on, click the game and press Ctrl + Space on the map. The map should appear in stereo within a few seconds. Look around slowly. The ground should not rise or sink as you turn your head.
+2. Fly with the left stick. Turn and change height with the right stick. Go down to an army and back up.
+3. Point at an army and pull the right trigger. Point at open ground, then hold and release the right grip or A to move it. Point at a settlement and select it.
+4. Point at the end turn button and the panels at the bottom. The laser should land where you aim. Hold the right stick in for the flat screen and compare.
+5. Open diplomacy and technology, then close them. Each should appear flat and the map should return in stereo.
+6. Click the padlock near a panel. Drag the end turn button and the minimap closer by their striped handles, click both in their new places, then lock the panels again. Restart VR and check that they stayed.
+7. Fly over mountains and turn your head slowly. The 3D view should not drop out and the camera should not bob.
+8. In a battle press Ctrl + Alt + F. Double-click a unit card. The camera should fly to the unit. Hold the left trigger, then add the left grip, then hold X: the cursor should turn gold, green and blue.
+9. Point at open ground, near and far, and on a hillside. The ring should lie where the beam ends, for both eyes. Select an army, hold the right grip or A and check that the game's path ends in the ring before you let go.
+10. Click a settlement's name on the map, a name in the province panel and a lord in the list at the top right. The view should move there each time. Click a building slot. The view should stay.
+11. In a battle, open the magic and ability wheels and point at each icon for a few seconds. The tooltip above the wheel should stay still, and none should flash at the side.
+12. Leave VR with Ctrl + Space. The normal campaign camera should work as before.
+13. Send session.log if anything is off. Lines that begin with Campaign show what the game's camera did.
+
+## Clean views and the taller spell window (0.47.1)
+
+1. Take control of a unit and look at where the unit cards, minimap and spell wheel usually are. Nothing should be left there, in third and in first person, while you walk and turn.
+2. Leave the unit. The HUD should come back at once and be solid.
+3. Select a caster in an army with army abilities and look at your right wrist. The window should reach over all the army abilities. Point at one: its tooltip should open, and the left trigger should use it.
+4. On the campaign map, click on empty ground so that no lord or settlement is selected. The lock should disappear. Select a lord and it should return.
+
+## Fight as one unit (0.47.0)
+
+Tick Derpy's Third-Person Battles and memreader Plus in the launcher. Use a small custom battle with a lord on foot, one melee and one ranged unit. Clear the space around you.
+
+1. Select the lord and press left grip + Menu. The camera should go behind him in 3D. Look around and lean: only your head should move the view, never the left controller.
+2. Walk with the left stick while you look in different directions. Turn with the right stick. Push it up until the view is first person, then click it to go back.
+3. Swing at an enemy. One swing should give one blow, and the controller should shake when the blow is struck. Hang your arm and walk about: nothing should strike by itself.
+4. Raise the sword until it glows, then strike. The blow should be heavy. Hold the sword across your face and check that a ring of light appears and the lord blocks.
+5. Hold X and flick the right stick to choose an ability. Pull the right trigger. For a spell with a target, point with the laser and pull the trigger again.
+6. Press left grip + Menu. Your own camera should return to where it was, and the HUD with it. Try the melee unit and the ranged unit. Press B on the ranged one and aim with the laser.
+7. Open Y > camera icon > Game menu while you control a unit. The laser should work on the menu.
+8. If something is off, send session.log from the BattlefieldVR folder. Search it for "Unit control" and "Sword".
+
+## Cursors on the campaign map (0.46.1)
+
+1. Select an army. Hold the laser on open ground, on an enemy army in reach and on ground with attrition. The cursor at the end of the laser should change as it does on the monitor.
+2. Point at an enemy straight ahead and a little below you. The army panel should slide away, and the ring should not stay red. Right-click to attack.
+3. Point somewhere else. The army panel should return within a second.
+4. If the plain dot stays, search session.log for "Campaign cursor". It says what is missing, for example "other window" or "hidden by the game". "Panel in the way" and "Moved aside" show when a panel moved.
+
+## Clicks and panels on the campaign map (0.45.2)
+
+1. Select an army. Click a unit card, a button beside the cards, the frame of the minimap and a place on the minimap. The view must keep following your head after each one.
+2. With the army still selected, right-click open ground close to it, on both sides and further away. Hold the grip or A to see the path, then let go to march.
+3. Point just above and beside the army panel. The ring should be white or gold there, not red with a cross.
+4. If a click does nothing, look for "Map pointer on" in session.log. It says what the laser was on: map, panel, hidden panel or nothing.
 
 ## Steady unit edges
 
@@ -19,7 +69,7 @@ Use a small single-player custom battle. Follow the installation and camera chec
 
 1. Select a large unit with others standing behind it, such as a chariot, and go close. Look at the gaps beside it while moving your head. There should be no green patches on the units behind.
 2. Select some units, hold **X** and click a number above the unit cards. The box should turn green. Click empty ground, then the number, and the units should be selected again.
-3. Select one unit and press left grip + Menu. The camera should drop to shoulder height behind it and the whole HUD should disappear. Press them again to return with the HUD.
+3. Select one unit and press Insert. The camera should drop to shoulder height behind it and the whole HUD should disappear. Press it again to return with the HUD.
 4. If a box does not turn green or the HUD stays, look for “Unit group” and “Unit camera” lines in session.log.
 
 ## Interface layer, exit menu and new models

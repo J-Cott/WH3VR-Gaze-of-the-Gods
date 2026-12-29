@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 internal static class Package {
-    internal const string Version = "0.42.0 alpha";
+    internal const string Version = "0.47.1 alpha";
     // Stable on-disk IDs for the Lua link, ReShade and in-place upgrades.
     internal const string Config = @"BattlefieldVR\settings.ini";
     internal const string Log = @"BattlefieldVR\session.log";
@@ -216,6 +216,15 @@ internal static class Package {
                           "120C424B140A6E1E4E25149D15D6ABACB868C3AC18BCEADDBB388DDA8AC42A3E";
             var v36=i==2?"651068073A2DBB8F9F124F92E08D0D9EECA9B8F4879ECF24961E5268D62D7757":
                           "2BD054AAE2ABD392180F58D07EC45976E82C70BBB1FAB7E5BDA01640C4E5A77E";
+            var v451=i==2?"DE47E1F3574A7A066777298965870E045DB538B351C9A20AC014BA96718A12E5":"142124DEE82A4344079C2BD27C7C032E324A50FBE851ADDEF094A21259AFFEAC";
+            var v45=i==2?"2EFF33B1562321AA1F63E9A1AFF63E5C1309E01EB4A8FD7C7BA0292C4A8D247C":"8C48949E84902E7B1BD0A8B1F32ADD1DF251E811BEBF422DCC3CD24A2C0CEBAC";
+            var v441=i==2?"7E2F6A06CC6F9298D25F300CF9AE5CF40232C7540391D072FEDE4357C3CEE8D6":"3EC9CA1BAB5FB44DF7719E825AF7E9CACAA00D1AB2F5F9A1D02D56458412D19B";
+            var v44=i==2?"B888209EEEA3C45C33CDABBA14BD991BC854907D2AA192E415B0199735D68638":
+                          "7BA865933BF80D288CD63094E2FA783FE5381056BEEED113B79E282622F1C263";
+            var v43=i==2?"6B541AD019755FE32BCE0C8E166F45165307BD2783003AED8526C8FA4EEDDED1":
+                          "8250770E195A0653DA86421F1C646C65515FC10AD76A14D44604F78473435ED6";
+            var v42=i==2?"9EBDF309F50FCEC1DE9D73B58260D1C080ACEEF7036A02D42CA3351FCB3BCE6C":
+                          "F84757BC65F9C81EB5307E0A9D9607C726279D0F230974F3BA196025EEFA3459";
             var v41=i==2?"3F053432E471328FCCD6B9E4062EEF9DE0F1D013610BF7D90DE6D7F1F72A2FBF":
                           "4A544BD8F1F3F5DE069A31013985420DE1D8428EB8AC10170BBD1C7E49FD1230";
             var v40=i==2?"4D37F5EA079904D6F5ECB2EBCBF7098F0322E5D8FECCF13AA735E96C84821EB1":
@@ -226,7 +235,11 @@ internal static class Package {
                           "18AA5FD95DB3CCCAAC3CB2B363C904FC99E0976EAE4993606AD9CC687B6B3DE7";
             var v37=i==2?"5625F1915F6C082A8ADF61D973C88FEBAE9C6514E0610908260116E8DAA1B37A":
                           "C42D03253DF7206547359B08297EB6DA4C061F3EAD7D56A075D62D283964AF35";
-            return digest==v41 || digest==v40 || digest==v39 || digest==v38 || digest==v37 || digest==v36 || digest==v35 || digest==v34 || digest==v33 || digest==v32 || digest==previousName || digest==matrices || digest==clock || digest==shoulder || digest==flat || digest==rolling || digest==paired || digest==hud || digest==draw || digest==scene || digest==scroll || digest==desktop || digest==partialBase || digest==twentieth || digest==nineteenth || digest==eighteenth || digest==seventeenth || digest==sixteenth || digest==fifteenth || digest==fourteenth || digest==thirteenth || digest==twelfth || digest==eleventh || digest==tenth || digest==ninth || digest==eighth || digest==seventh || digest==sixth || digest==expected || digest==second || digest==third || digest==fourth || digest==fifth;
+            var v470=i==2?"C51443C9809D2E7AC96A63852C9E8FB5F92C3E0F323A50C9684CF1F72641B0CC":"F5FA61D4ECDC7CB7BB5C5652D416B0FFB0A383F8119A03B2461FF5402546672B";
+            var v461=i==2?"9BC3E7D9B1167DC97E26DEE142FF4F28068E1BE388FC7A72DDBACCC1B190B9C2":"24E50D1C078B20FE1C457F7F1080199D768771F8EEF818E55345C84C1EBDD7F9";
+            var v460=i==2?"ABD35DA108B35FCD0C3EEA6C10AB1866147DDC9A6573BF2BC115327E40B10DC7":"1D6AD4703B7F240317B67907ED49B5E38C76BD1DC868F9F2250D09BF6DDE4A95";
+            var v452=i==2?"F523AC9605E24A3CEF12C47718D93D3B55AD72C1DBFD1E2C0F7F50EE85AC68CD":"8EEAB9AC7FDA8E17225846014BCF9F9C415E8E069BD64A92423D2B528680AC79";
+            return digest==v470 || digest==v461 || digest==v460 || digest==v452 || digest==v451 || digest==v45 || digest==v441 || digest==v44 || digest==v43 || digest==v42 || digest==v41 || digest==v40 || digest==v39 || digest==v38 || digest==v37 || digest==v36 || digest==v35 || digest==v34 || digest==v33 || digest==v32 || digest==previousName || digest==matrices || digest==clock || digest==shoulder || digest==flat || digest==rolling || digest==paired || digest==hud || digest==draw || digest==scene || digest==scroll || digest==desktop || digest==partialBase || digest==twentieth || digest==nineteenth || digest==eighteenth || digest==seventeenth || digest==sixteenth || digest==fifteenth || digest==fourteenth || digest==thirteenth || digest==twelfth || digest==eleventh || digest==tenth || digest==ninth || digest==eighth || digest==seventh || digest==sixth || digest==expected || digest==second || digest==third || digest==fourth || digest==fifth;
         }
     }
     internal static void Change(string root, bool install) {

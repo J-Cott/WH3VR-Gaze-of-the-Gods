@@ -47,20 +47,21 @@ FAKE_XR xrStringToPath(XrInstance,const char* value,XrPath* out) {
         "/user/hand/left/input/squeeze/value","/user/hand/left/input/trigger/value",
         "/user/hand/left/input/y/click","/user/hand/left/input/thumbstick/click","/user/hand/right/input/squeeze/value",
         "/user/hand/right/input/grip/pose","/user/hand/left/input/aim/pose",
-        "/user/hand/right/input/a/click","/user/hand/right/input/thumbstick/click","/user/hand/right/input/b/click","/user/hand/left/input/menu/click"};
-    assert(paths<18 && !strcmp(value,expected[paths]));*out=++paths;return XR_SUCCESS;
+        "/user/hand/right/input/a/click","/user/hand/right/input/thumbstick/click","/user/hand/right/input/b/click","/user/hand/left/input/menu/click",
+        "/user/hand/left/output/haptic","/user/hand/right/output/haptic"};
+    assert(paths<20 && !strcmp(value,expected[paths]));*out=++paths;return XR_SUCCESS;
 }
 FAKE_XR xrCreateAction(XrActionSet set,const XrActionCreateInfo* ci,XrAction* out) {
     assert(set==(XrActionSet)4 && ci->countSubactionPaths==0);
     *out=reinterpret_cast<XrAction>(uintptr_t(++actions));return XR_SUCCESS;
 }
 FAKE_XR xrSuggestInteractionProfileBindings(XrInstance,const XrInteractionProfileSuggestedBinding* profile) {
-    assert(profile->interactionProfile==1 && profile->countSuggestedBindings==17 && !attached);
-    for(int i=0;i<16;i++) assert(profile->suggestedBindings[i].binding==i+2);
+    assert(profile->interactionProfile==1 && profile->countSuggestedBindings==19 && !attached);
+    for(int i=0;i<19;i++) assert(profile->suggestedBindings[i].binding==i+2);
     return badProfile?XR_ERROR_PATH_UNSUPPORTED:XR_SUCCESS;
 }
 FAKE_XR xrAttachSessionActionSets(XrSession,const XrSessionActionSetsAttachInfo* info) {
-    assert(!attached && info->countActionSets==1 && actions==17);attached=true;return XR_SUCCESS;
+    assert(!attached && info->countActionSets==1 && actions==19);attached=true;return XR_SUCCESS;
 }
 FAKE_XR xrCreateActionSpace(XrSession,const XrActionSpaceCreateInfo* ci,XrSpace* out) {
     assert(attached && ci->poseInActionSpace.orientation.w==1);
@@ -321,6 +322,17 @@ void testSession(ID3D11Device* device,const Frame* frames) {
         poll();assert(!wrist.followTap);gripMod=0;poll();assert(!wrist.menuHeld);
         menuButton=false;poll();assert(!wrist.followTap && !wrist.menuHeld);
         puts("PASS  Menu taps or holds the Space bar, left grip + Menu gives one unit camera tap");
+        // With one unit under control the same chords mean nothing else, so a
+        // guard and a sprint together cannot end VR.
+        wrist.fighting=true;
+        gripMod=1;poll();leftClick=true;assert(poll()==Command::None);leftClick=false;poll();
+        rightClick=true;poll();assert(!wrist.mapTap);predicted+=300000000;poll();assert(!wrist.hudHold);rightClick=false;poll();
+        gripMod=0;menuButton=true;poll();assert(wrist.menuTap && !wrist.menuHeld && !wrist.followTap);menuButton=false;poll();
+        gripMod=1;poll();menuButton=true;poll();assert(wrist.followTap);menuButton=false;poll();
+        yButton=true;poll();assert(wrist.open && !wrist.cinemaTap);yButton=false;poll();yButton=true;poll();assert(!wrist.open);
+        yButton=false;gripMod=0;poll();
+        wrist.fighting=false;poll();
+        puts("PASS  unit control keeps the grip chords of the battle away");
         gripMod=1;rightClick=true;poll();assert(wrist.mapTap && !wrist.hudHold && !wrist.order);
         gripMod=0;poll();assert(!wrist.mapTap && !wrist.hudHold);
         rightClick=false;poll();gripMod=1;rightClick=true;poll();assert(wrist.mapTap && !wrist.order);

@@ -22,9 +22,14 @@ struct Shape {
 struct TrackedScene {
     std::vector<Shape> parts;
     V beamStart{},beamEnd{},indexTip{},indexBase{};
-    bool marker=false;
+    // The unit that the player controls: its sword, shield and strength.
+    struct Fighter {
+        bool on=false,sword=false,beam=false,block=false,heavy=false;
+        float health=1,stamina=1,ammo=-1;
+    } fighter;
+    int marker=0;
     UINT ghosts=0,handParts=0;
-    bool beam=false;
+    bool beam=false,iconMarker=false;
     // Vapour that stays behind in the room for a moment as a hand moves on.
     struct Wisp {V pos{},drift{};float age=0,life=0,size=0,seed=0;};
     static constexpr int wispCount=36;
@@ -73,7 +78,7 @@ struct TrackedScene {
             const Basis b=level((p.place-viewer.pos).unit());
             const float size=.047f*(.7f+.3f*p.fade)*(1+.22f*p.gaze);
             const auto& c=p.crop;
-            parts.push_back({p.place,b.right*size,b.up*size,{p.filled?p.fade:-p.fade,p.gaze,float(i)},-1,{c.x,c.y,c.dx},c.dy});
+            parts.push_back({p.place,b.right*size,b.up*size,{p.filled?p.fade:-p.fade,p.gaze,float(i)},-1,{c.x,c.y+c.rise,c.dx},c.dy-c.rise});
             ++rings;
         }
     }
@@ -187,13 +192,63 @@ struct TrackedScene {
         V joint=at(-10,30,26),middle=at(-23+3*squeeze,38-2*squeeze,-1),tip=at(-16+4*squeeze,35-3*squeeze,-23);
         bone(0,joint,middle,z*1000,1.12f);bone(2,middle,tip,z*1000,1.3f);
     }
-    void build(const Wrist& wrist,const Controls& cfg,Pose viewer,bool targetValid,float reach=0,float dt=0) {
-        shape(wrist,cfg,viewer,targetValid,reach);
+    // A leaf blade, thin along the palm and wide along the knuckles.
+    void sword(const XrPosef& grip,int tilt) {
+        const Basis b=swordPose(grip,tilt);
+        const V fist=vec(grip.position),axis=b.forward,edge=b.up,flat=b.right;
+        auto at=[&](float along,float across=0) {return fist+axis*along+edge*across;};
+        const V steel=fighter.heavy?V{1,.62f,.20f}:V{.60f,.64f,.70f},brass{.42f,.25f,.075f},leather{.16f,.075f,.035f};
+        oval(at(.455f),flat*.0042f,edge*.0245f,axis*.40f,steel,fighter.heavy?.55f:0);
+        // The ridge along the middle catches the light.
+        oval(at(.40f),flat*.0062f,edge*.0050f,axis*.33f,steel*(fighter.heavy?1.15f:.72f),fighter.heavy?.6f:0);
+        segment(at(.062f,-.088f),at(.062f,.088f),.0088f,brass);
+        segment(at(-.055f),at(.055f),.0135f,leather);
+        oval(at(-.072f),flat*.021f,edge*.021f,axis*.017f,brass);
+    }
+    // While the unit guards: a thin ring of light, so that the view stays free.
+    void ward(V middle,Pose viewer) {
+        const Basis b=level((middle-viewer.pos).unit());
+        constexpr int sides=12;
+        constexpr float r=.185f,step=6.28318531f/sides;
+        auto at=[&](int i) {return middle+b.right*(r*std::cos(i*step))+b.up*(r*std::sin(i*step));};
+        const float pulse=.75f+.25f*std::sin(clock*7);
+        for(int i=0;i<sides;i++) segment(at(i),at(i+1),.0036f,V{.10f,.80f,.72f}*pulse,1);
+    }
+    // Health, stamina and shots left, floating above the left hand.
+    void gauges(const XrPosef& grip,Pose viewer) {
+        const V place=vec(grip.position)+V{0,.105f,0};
+        const Basis b=level((place-viewer.pos).unit());
+        auto bar=[&](int row,float amount,V colour) {
+            const V left=place-b.right*.062f+b.up*(.0135f*(1-row)),right=left+b.right*.124f;
+            segment(left,right,.0046f,{.012f,.012f,.016f},1);
+            amount=std::clamp(amount,0.f,1.f);
+            // A little nearer, so that the colour lies on the dark groove.
+            const V near1=left-b.forward*.0035f;
+            if(amount>.01f) segment(near1,near1+b.right*(.124f*amount),.0040f,colour,1);
+        };
+        bar(0,fighter.health,fighter.health<.3f?V{1,.05f,.02f}:V{.72f,.035f,.03f});
+        bar(1,fighter.stamina,fighter.stamina<.25f?V{.55f,.30f,.05f}:V{.95f,.60f,.08f});
+        if(fighter.ammo>=0) bar(2,fighter.ammo,{.16f,.42f,.85f});
+    }
+    // Replace just the facing dot, keeping the ground ring and beam end.
+    // The hotspot is shared in world space by both eyes.
+    void placeIcon(Pose viewer,float hotX,float hotY) {
+        if(!beam || !marker || iconMarker) return;
+        auto& quad=parts[parts.size()-rings-mist-1];
+        V delta=beamEnd-viewer.pos;
+        float size=.032f*std::sqrt(delta.dot(delta));
+        V x=viewer.axes.right*size,y=viewer.axes.up*size;
+        quad={beamEnd+x*(1-2*hotX)+y*(2*hotY-1),x,y,{7,1,0},-1,{1,1,1},-2};
+        iconMarker=true;
+    }
+    // ground: where the laser meets the map. blocked: the game cannot be clicked there.
+    void build(const Wrist& wrist,const Controls& cfg,Pose viewer,bool targetValid,float reach=0,float dt=0,const V* ground=nullptr,bool blocked=false) {
+        shape(wrist,cfg,viewer,targetValid,reach,ground,blocked);
         breathe(wrist,cfg,viewer,std::clamp(dt,0.f,.05f));
         portals(wrist,viewer);
     }
-    void shape(const Wrist& wrist,const Controls& cfg,Pose viewer,bool targetValid,float reach) {
-        parts.clear();beam=marker=false;ghosts=0;
+    void shape(const Wrist& wrist,const Controls& cfg,Pose viewer,bool targetValid,float reach,const V* ground,bool blocked) {
+        parts.clear();iconMarker=false;beam=false;marker=ghosts=0;
         for(auto& l:limbs) l.clear();
         const auto& l=cfg.laser;
         if(!reach) reach=l.distance();
@@ -205,6 +260,9 @@ struct TrackedScene {
             float t=(reach-(beamStart-viewer.pos).dot(viewer.axes.forward))/denom;
             beam=t>0;
             beamEnd=beamStart+ray*t;
+            if(fighter.on && !fighter.beam) beam=false;
+            if(wrist.visible) ground=nullptr;
+            if(ground) {beamEnd=*ground;beam=true;}
             if(wrist.visible) {
                 const auto& p=wrist.panel;
                 bool onPanel=p.u>=0 && p.v>=0 && p.u<1 && p.v<1;
@@ -215,7 +273,8 @@ struct TrackedScene {
         if(cfg.model!=Controls::Hidden) for(int i=0;i<2;i++) {
             if(!wrist.tracked[i]) continue;
             auto orientation=wrist.oriented[i]?wrist.aims[i].orientation:wrist.grips[i].orientation;
-            const float pull=i?wrist.rightPull:wrist.leftPull,hold=i?wrist.rightHold:wrist.leftGrip;
+            const bool grips=i?fighter.sword:fighter.block;
+            const float pull=grips?1.f:i?wrist.rightPull:wrist.leftPull,hold=grips?1.f:i?wrist.rightHold:wrist.leftGrip;
             if(cfg.model==Controls::Bones) skeleton(wrist.grips[i],aligned(orientation,l,i!=0),i!=0,pull,hold,wrist);
             else controller(wrist.grips[i],l,i!=0,pull,hold,wrist);
         }
@@ -224,21 +283,44 @@ struct TrackedScene {
             ghosts=handParts;
             for(int k=Bone;k<Kinds;k++) for(auto& limb:limbs[k]) limb.tint[3]=Laser::ghost(l.opacity);
         }
+        if(fighter.on) {
+            if(fighter.sword && wrist.tracked[1]) sword(wrist.grips[1],cfg.swordTilt);
+            // In front of the left hand, or around the sword held across.
+            if(fighter.block) {
+                const int hand=wrist.leftGrip>.5f || !fighter.sword?0:1;
+                const Basis b=swordPose(wrist.grips[hand],cfg.swordTilt);
+                if(wrist.tracked[hand]) ward(vec(wrist.grips[hand].position)+(hand?b.forward*.36f:viewer.axes.forward*.09f),viewer);
+            }
+            if(wrist.tracked[0]) gauges(wrist.grips[0],viewer);
+        }
         V line=beamEnd-beamStart;
         if(!beam || line.dot(line)<.000025f) {beam=false;return;}
         V color=hit?(wrist.order?V{1,.28f,.05f}:(wrist.beamLeft?wrist.leftDown:wrist.select)?V{1,.81f,.11f}:Laser::palette[l.colour]):V{.44f,.46f,.51f};
         float farScale=wrist.visible?1.f:reach*.5f;
         float thickness=l.thickness();
+        if(ground) farScale=std::sqrt((beamEnd-viewer.pos).dot(beamEnd-viewer.pos))*.5f;
         // Taper the beam so its far end stays visible at long range.
         segment(beamStart,beamEnd,.00145f*thickness,color,1+std::max(1.f,.62f*farScale));
-        if(hit) {
+        if(ground && (hit || blocked)) {
+            // A ring lying on the map around the exact place, and a dot which
+            // keeps its size when the map is seen at a shallow angle.
+            const float away=farScale*2;
+            V side{viewer.axes.right.x,0,viewer.axes.right.z};
+            side=side.dot(side)>1.e-6f?side.unit():V{1,0,0};
+            const V ahead{-side.z,0,side.x};
+            const V ink=hit?color:V{.62f,.05f,.035f};
+            parts.push_back({beamEnd,side*(.042f*away),ahead*(.042f*away),
+                             {hit?4.f:5.f,std::sqrt(thickness),float(wrist.orderRing)},-1,ink,-2});
+            parts.push_back({beamEnd,viewer.axes.right*(.0070f*away),viewer.axes.up*(.0070f*away),{6,1,0},-1,hit?V{1,.95f,.80f}:ink,-2});
+            marker=2;
+        } else if(hit) {
             // One eye-facing quad covers the centre, outlined reticle and
             // queued-order indicator. The pixel shader draws all three.
             float size=wrist.visible?.012f:.038f*farScale;
             int ring=wrist.visible?0:wrist.orderRing;
             parts.push_back({beamEnd,viewer.axes.right*size,viewer.axes.up*size,
                              {wrist.visible?3.f:float(l.reticle),std::sqrt(thickness),float(ring)},-1,color,-2});
-            marker=true;
+            marker=1;
         }
     }
 };
@@ -432,7 +514,9 @@ struct ModelPass {
         if(scene.marker) {
             ctx->PSSetShader(marker.Get(),nullptr,0);
             ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            ctx->DrawInstanced(4,1,0,count);
+            if(scene.marker>1 || scene.iconMarker) ctx->OMSetBlendState(translucent.Get(),nullptr,~0u);
+            ctx->DrawInstanced(4,UINT(scene.marker),0,count);
+            if(scene.marker>1 || scene.iconMarker) ctx->OMSetBlendState(nullptr,nullptr,~0u);
             ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         }
         if(scene.mist) {

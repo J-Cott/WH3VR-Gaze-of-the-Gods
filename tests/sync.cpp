@@ -2,6 +2,7 @@
 // The scene has terrain, blocks at several distances, a fast mover and a
 // banner without depth. The production matrix reader and matcher drive it.
 #define _CRT_SECURE_NO_WARNINGS
+#include "hand.h"
 #include "battle.h"
 // Camera commands and draws drift against each other in a busy battle. Replay
 // repeats, skips, late replies, travel and terrain lift through both matchers.
@@ -416,6 +417,128 @@ static void layers(bool save) {
         if(run==2) {
             assert(found==1 && tap.locked && tap.skip()==1);chosen=tap.skip();
             printf("Interface layer | found after %d full-screen tint | battlefield unchanged %.0f%% | panels painted %.0f%%\n",chosen,tap.same*100,tap.different*100);
+            {
+                // The campaign map shows a panel somewhere else. It must appear
+                // there, leave bare ground behind, and be clickable there.
+                HudRegions away=hud;for(int& g:away.group) g=6;
+                away.group[2]=1;HudLayout l{};l[1]={-150,-240,100};
+                auto shownAt=away.arrange(l)[1];assert(shownAt.valid());
+                HudRegions kept[2];
+                for(int i=0;i<2;i++) {kept[i]=r.frames[i].baked;r.frames[i].baked=away;}
+                r.currentHud=away;
+                const float t=calibration(cfg),ty=t,tx=t*r.frames[0].aspect;
+                auto pixel=[&](float u,float v,int& x,int& y) {
+                    const auto& e=views[0].fov;
+                    float ex=(2*u-1)*tx,ey=(1-2*v)*ty+.02f*cfg.hudLift*ty;
+                    x=int((ex-std::tan(e.angleLeft))/(std::tan(e.angleRight)-std::tan(e.angleLeft))*b.EW);
+                    y=int((std::tan(e.angleUp)-ey)/(std::tan(e.angleUp)-std::tan(e.angleDown))*b.EH);
+                };
+                const float cu=hud.boxes[2].x+hud.boxes[2].w*.5f,cv=hud.boxes[2].y+hud.boxes[2].h*.5f;
+                for(int i=0;i<2;i++) {
+                    r.eyeOffset[i]=vec(views[i].pose.position)-mid.pos;
+                    r.project(r.frames[i],b.out.Get(),b.EW,b.EH,views[i],cfg,i);
+                    auto moved=b.pixels(save?"build/layer-moved.ppm":nullptr);
+                    const auto &whole=shots[2][i][frames-1],&ground=shots[0][i][frames-1];
+                    assert(r.hudMoved);
+                    int x0,y0,x1,y1;pixel(cu,cv,x0,y0);pixel(cu-.15f,cv-.24f,x1,y1);
+                    double here=0,behind=0,before=0;int n=0;
+                    for(int dy=-12;dy<=12;dy++) for(int dx=-12;dx<=12;dx++) for(int c=0;c<3;c++) {
+                        auto at=[&](const std::vector<BYTE>& v,int x,int y) {return int(v[3*((y+dy)*b.EW+x+dx)+c]);};
+                        here+=std::abs(at(moved,x1,y1)-at(whole,x0,y0));
+                        behind+=std::abs(at(moved,x0,y0)-at(ground,x0,y0));before+=std::abs(at(whole,x0,y0)-at(ground,x0,y0));++n;
+                    }
+                    printf("Moved panel, eye %d | differs from its original %.1f | ground left behind %.1f, under the panel before %.1f\n",i,here/n,behind/n,before/n);
+                    assert(here/n<12 && behind/n<4 && before/n>25);
+                }
+                // The laser at the shown place reaches the game's own pixel.
+                auto physical=tilt(mid.axes,stereoRoll(views));
+                auto aim=[&](float u,float v) {
+                    V ray=physical.forward+physical.right*((2*u-1)*tx)+physical.up*((1-2*v)*ty+.02f*cfg.hudLift*ty);
+                    return pointAt(r.frames[0],views,cfg,rig.yaw,mid.pos,ray.unit(),&r);
+                };
+                auto click=aim(cu-.15f,cv-.24f);assert(std::abs(click.x-cu)<.003f && std::abs(click.y-cv)<.003f);
+                click=aim(cu-.15f+.05f,cv-.24f);assert(std::abs(click.x-cu-.05f)<.003f);
+                assert(aim(.1f,.2f).x>=0);
+                {
+                    // Half of a panel's box is empty here. The map shows
+                    // there, so a click has to reach the map.
+                    auto wide=away;auto& box=wide.boxes[2];
+                    const float grow=.12f;box.y-=grow;box.h+=grow;
+                    for(int& g:wide.group) g=6;wide.arrange(HudLayout{});r.currentHud=wide;
+                    auto on=[&](float u,float v) {
+                        Aim what;
+                        V ray=physical.forward+physical.right*((2*u-1)*tx)+physical.up*((1-2*v)*ty+.02f*cfg.hudLift*ty);
+                        pointAt(r.frames[0],views,cfg,rig.yaw,mid.pos,ray.unit(),&r,nullptr,nullptr,&what);return what;
+                    };
+                    const float empty=box.y+.05f;
+                    assert(!r.paint.map.known && on(cu,empty)==Aim::Panel);
+                    r.askPaint(true,5000);assert(r.paint.busy);
+                    for(int k=0;k<400 && r.paint.busy;k++) {Sleep(2);r.askPaint(true,5010);}
+                    assert(r.paint.map.known && r.paint.map.painted({cu,cv}) && !r.paint.map.painted({cu,empty}));
+                    assert(on(cu,cv)==Aim::Panel && on(cu,empty)==Aim::Scene);
+                    // The panel is shown elsewhere. Its painted part still
+                    // hides the map from the game's mouse, the rest does not.
+                    HudLayout off{};off[1]={-150,-240,100};wide.group[2]=1;wide.arrange(off);r.currentHud=wide;
+                    const Aim under=on(cu,cv),beside=on(cu,empty);
+                    assert(under==Aim::Hidden && beside==Aim::Scene);
+                    r.askPaint(false,7000);assert(!r.paint.map.known && on(cu,empty)==Aim::Hidden);
+                    puts("Empty part of a panel | clicks reach the map, painted parts still count as the panel");
+                    // Rest on the map behind the painted part: ask for the
+                    // panel to step aside, and keep asking once it is gone.
+                    r.paint.map.known=true;
+                    StepAside step;Aim what;Pointer place,flat;
+                    V below=physical.forward+physical.right*((2*cu-1)*tx)+physical.up*((1-2*cv)*ty+.02f*cfg.hudLift*ty);
+                    ULONGLONG t=10000;
+                    auto rest=[&](V ray,int ms) {
+                        for(int k=0;k<ms;k+=10) {
+                            t+=10;
+                            pointAt(r.frames[0],views,cfg,rig.yaw,mid.pos,ray.unit(),&r,&flat,nullptr,&what,&place);
+                            step.update(what,place,flat,r.currentHud,r.paint.map,false,t);
+                        }
+                    };
+                    const Pointer usual{.25f,.5f};
+                    rest(below,60);assert(what==Aim::Hidden && place.x>=0 && !step.on && step.tell(usual).x==.25f);
+                    rest(below,100);assert(step.on && std::abs(step.tell(usual).x-2-place.x)<1e-5f && step.tell(usual).y>2);
+                    wide.boxes[2]={};wide.arrange(off);r.currentHud=wide;
+                    rest(below,2000);assert(what==Aim::Scene && step.on);
+                    rest(physical.forward*-1.f,200);assert(what==Aim::None && step.on);
+                    rest(below,100);assert(step.on);
+                    rest(physical.forward*-1.f,400);assert(!step.on && step.tell(usual).x==.25f);
+                    puts("Panel in front of the map | steps aside while the laser rests behind it, returns afterwards");
+                }
+                for(int i=0;i<2;i++) r.frames[i].baked=kept[i];
+                r.currentHud=hud;r.hudMoved=false;
+            }
+            {
+                // A tooltip is painted wherever the game likes. While the
+                // wrist shows it, its own place shows the battlefield.
+                HudRegions rest=hud;const auto box=hud.boxes[2];rest.boxes[2]={};
+                HudRegions kept[2];
+                for(int i=0;i<2;i++) {kept[i]=r.frames[i].baked;r.frames[i].baked=rest;}
+                r.currentHud=rest;
+                const float t=calibration(cfg),tx=t*r.frames[0].aspect;
+                const auto& e=views[0].fov;
+                const float ex=(2*(box.x+box.w*.5f)-1)*tx,ey=(1-2*(box.y+box.h*.5f))*t+.02f*cfg.hudLift*t;
+                const int x=int((ex-std::tan(e.angleLeft))/(std::tan(e.angleRight)-std::tan(e.angleLeft))*b.EW);
+                const int y=int((std::tan(e.angleUp)-ey)/(std::tan(e.angleUp)-std::tan(e.angleDown))*b.EH);
+                for(int gone=0;gone<2;gone++) for(int i=0;i<2;i++) {
+                    r.tipAway={};
+                    r.frames[0].filteredAt=r.frames[1].filteredAt=r.sync.older.filteredAt=-1; // Other boxes than before.
+                    if(gone) {r.tipAway.x=box.x;r.tipAway.y=box.y;r.tipAway.dx=box.w;r.tipAway.dy=box.h;}
+                    r.eyeOffset[i]=vec(views[i].pose.position)-mid.pos;
+                    r.project(r.frames[i],b.out.Get(),b.EW,b.EH,views[i],cfg,i);
+                    auto now=b.pixels(save?"build/layer-tip.ppm":nullptr);const auto& ground=shots[0][i][frames-1];
+                    double off=0;int n=0;
+                    for(int dy=-10;dy<=10;dy++) for(int dx=-10;dx<=10;dx++) for(int c=0;c<3;c++,++n) {
+                        const size_t at=3*((y+dy)*b.EW+x+dx)+c;off+=std::abs(now[at]-ground[at]);
+                    }
+                    printf("A tooltip in the scene, eye %d | %s | differs from the ground by %.1f\n",i,gone?"taken out":"left in",off/n);
+                    assert(gone?off/n<5:off/n>20);
+                }
+                r.tipAway={};
+                for(int i=0;i<2;i++) {r.frames[i].baked=kept[i];r.frames[i].filteredAt=-1;}
+                r.currentHud=hud;
+            }
             // Where each kind of pixel lands in the eye.
             r.sync.active=false;r.hudCapture=nullptr;r.liveImage=classRead;
             for(int i=0;i<2;i++) {
@@ -453,6 +576,7 @@ int main(int argc,char** argv) try {
     }
     setvbuf(stdout,nullptr,_IONBF,0);
     const bool save=argc>1;
+    if(argc>1 && !strcmp(argv[1],"layers")) {layers(false);return 0;}
     {
         Bench tiny(320,180,64,64);
         tiny.draw({0,32,0},V{0,-.3f,1}.unit(),0);

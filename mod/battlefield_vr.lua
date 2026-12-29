@@ -1,5 +1,5 @@
 -- Loaded by WH3 only in battle. The link carries numeric camera data only.
-ModLog("WH3VR - Gaze of the Gods 0.42.0 battle script loaded")
+ModLog("WH3VR - Gaze of the Gods 0.47.1 battle script loaded")
 if not bm then ModLog("WH3VR - Gaze of the Gods missing battle manager") return end
 if bm:is_multiplayer() then ModLog("WH3VR - Gaze of the Gods disabled in multiplayer") return end
 local folder = "BattlefieldVR/"
@@ -12,7 +12,9 @@ local function clear_eyes()
 end
 local focus,action_id=nil,0
 local follow,follow_reply=nil,""
+local unit_was,kind_was=false,0
 local tap_id,tap_serial
+local desk={serial=0}
 local pending, retries = nil, 0
 local started = false
 local hud, floor_state = {}, nil
@@ -26,7 +28,7 @@ local function report(message)
     ModLog("WH3VR - Gaze of the Gods "..message)
     local f = io.open(folder.."session.log","a")
     if f then
-        f:write("Lua 0.42.0  "..message.."\n")
+        f:write("Lua 0.47.1  "..message.."\n")
         f:close()
     end
 end
@@ -163,7 +165,7 @@ local function snapshot(panel,data)
     local function visit(node,parent,depth)
         if not node or #list>=320 then return end
         local id=parent and tostring(node:Id()):lower() or ""
-        if id=="tooltip" or id:find("^dev_") or id=="invalid_target_docker" then return end
+        if id=="tooltip" or id=="invalid_target_docker" then return end
         local key=parent and tostring(node:Address()) or "root"
         local base=data.nodes and data.nodes[key]
         if not base or base.id~=id then
@@ -657,7 +659,8 @@ local function look_at_screen(now)
         for _,name in ipairs({"esc_menu","esc_menu_battle"}) do
             local ok,shown=pcall(function()
                 local menu=find_uicomponent(core:get_ui_root(),name)
-                return menu and menu:Visible(true)
+                -- Under the bare screen of unit control every parent counts as hidden.
+                return menu and (menu:Visible(true) or (unit_was and menu:Visible()))
             end)
             open=open or (ok and shown==true)
         end
@@ -684,6 +687,40 @@ local function look_at_screen(now)
     end
     screen.groups=(mask or not ok) and string.format(" GROUPS %d %d %d",mask or 0,screen.read,chosen and 1 or 0) or ""
 end
+-- The army abilities stand above the spell wheel, up to the height of a second
+-- wheel. Return their buttons and the top of what the player should see.
+local function army_buttons(cx,side)
+    local panel=component("army_ability_container")
+    if not panel or not panel:Visible(true) or not panel.ChildCount then return {} end
+    local list,top={},nil
+    local function visit(node,depth)
+        local found=false
+        for i=0,math.min(31,node:ChildCount()-1) do
+            local c=UIComponent(node:Find(i))
+            if c and c:Visible(true) then
+                -- The timer sits in the button itself. Take the innermost part
+                -- that has one, not a holder around it.
+                local inner=depth<4 and c.ChildCount and visit(c,depth+1)
+                if inner then found=true
+                elseif find_uicomponent(c,"dy_time_remaining") then
+                    found=true
+                    local x,y=c:Position()
+                    local r=math.floor(math.min(c:Width(),c:Height())*.48)
+                    x,y=math.floor(x+c:Width()*.5),math.floor(y+c:Height()*.5)
+                    -- Only what stands above this wheel. The game can keep the
+                    -- buttons elsewhere.
+                    if r>0 and math.abs(x-cx)<=side*.5 then
+                        list[#list+1]={c,x,y,r}
+                        top=math.min(top or y,y-math.floor(r*1.5))
+                    end
+                end
+            end
+        end
+        return found
+    end
+    visit(panel,0)
+    return list,top
+end
 local function wrist_slots(left,selectionKey)
     if not selectionKey then return end
     local wheel=component(left and "porthole_parent" or "winds_of_magic")
@@ -702,7 +739,7 @@ local function wrist_slots(left,selectionKey)
     local slots,buttons,resting={},{},{}
     if cx<0 or cx>=w or cy<0 or cy>=h or side<40 or side>math.min(w,h) then return end
     local observed={}
-    local template=left and "^button_ability" or "^button_spell"
+    local template=left and "button_ability" or "button_spell"
     local nameKey=left and "abilityReported" or "spellReported"
     for i=1,parent and 6 or 0 do
         local slot=find_uicomponent(parent,"button_slot"..i)
@@ -714,7 +751,7 @@ local function wrist_slots(left,selectionKey)
                     -- Require either the template ID or its specific cooldown frame.
                     local name=tostring(button:Id())
                     if not hud[nameKey] then observed[#observed+1]=name:sub(1,60) end
-                    if name:find(template) or find_uicomponent(button,"dy_time_remaining") then
+                    if name:sub(1,#template)==template or find_uicomponent(button,"dy_time_remaining") then
                         local sx,sy=button:Position()
                         local r=math.floor(math.min(button:Width(),button:Height())*.48)
                         sx,sy=math.floor(sx+button:Width()*.5),math.floor(sy+button:Height()*.5)
@@ -740,6 +777,28 @@ local function wrist_slots(left,selectionKey)
         hud[nameKey]=true
     end
     if left or #slots>0 or #resting>0 then
+        local rise=0
+        if not left then
+            local ok,list,top=pcall(army_buttons,cx,side)
+            local edge=cy-math.floor(side/2)
+            if ok and top and top<edge then rise=math.floor(math.min(edge-math.max(0,top),side*1.2)) end
+            for _,b in ipairs(ok and list or {}) do
+                local sx,sy=b[2],b[3]
+                if sx>=0 and sx<w and sy>=edge-rise and sy<=cy+side*.5 then
+                    if b[1]:IsDisabled() then
+                        if #resting<12 then resting[#resting+1]=string.format(" %d %d %d",sx,sy,b[4]) end
+                    elseif #slots<12 then
+                        slots[#slots+1]=string.format(" %d %d %d",sx,sy,b[4])
+                        buttons[#buttons+1]=b[1]
+                        selected[#selected+1]=tostring(b[1]:Id())..tostring(b[1]:Address())
+                    end
+                end
+            end
+            if rise>0 and not hud.riseReported then
+                hud.riseReported=true
+                report("Army abilities above the wheel "..#list.." | window "..side.." + "..rise)
+            end
+        end
         -- The wheel's own small buttons: overcast and the lore pages, or the
         -- ability pages. They come last. The add-on keeps the wrist open.
         local extras,holder=0,wheel
@@ -768,7 +827,7 @@ local function wrist_slots(left,selectionKey)
         return string.format((left and " L " or " S ").."%d %d %d %d %d %d",w,h,cx,cy,side,#slots)..table.concat(slots),
                buttons,table.concat(selected,"/"),
                (#resting>0 and string.format(" G %d",#resting)..table.concat(resting) or ""),
-               extras>0 and " X "..extras or ""
+               (extras>0 and " X "..extras or "")..(rise>0 and " Y "..rise or "")
     end
 end
 -- Stats are for reading only. Never click an icon in the passive traits list.
@@ -904,11 +963,11 @@ local function scan_spells(now,mx,my)
     if not mx or not pcall(scan_tooltip,now,mx,my) then hud.tip=nil end
 end
 local function click_spell(slot,token)
-    -- Slots 1..9 are on the right wheel. 10..18 address the left portrait.
-    local left=slot>9
-    if left then slot=slot-9 end
+    -- Slots 1..15 are on the right wheel. 16..30 address the left portrait.
+    local left=slot>15
+    if left then slot=slot-15 end
     local state=hud[left and "portrait" or "magic"]
-    if not state or slot<1 or slot>9 or slot%1~=0 or token~=state.token or not state.map then return -1 end
+    if not state or slot<1 or slot>15 or slot%1~=0 or token~=state.token or not state.map then return -1 end
     local map,buttons,key=wrist_slots(left,selection())
     if not map or map~=state.map or key~=state.key or not buttons[slot] then return -1 end
     local button=buttons[slot]
@@ -1023,6 +1082,7 @@ local function end_follow(reason)
 end
 local function release()
     end_follow("release")
+    if _G.WH3VR_UNIT and session then _G.WH3VR_UNIT.stop("VR off") end
     follow_reply=""
     scroll_controls(false)
     reserve_pitch(false)
@@ -1159,11 +1219,36 @@ local function finish_eye(now)
     bm:camera():move_to(v(unpack(off)),v(off[1]+dir[1]*40,off[2]+dir[2]*40,off[3]+dir[3]*40),
                         0,false,mate.fov,false)
     previous={p=off,dir=dir,until_time=now}
+    if unit_was and _G.WH3VR_UNIT then _G.WH3VR_UNIT.moved(off,dir,mate.fov) end
     last_eye=mate.eye
     remember_eye(mate.rig,mate.eye,off)
     extra_eyes=extra_eyes+1
     -- The pose acknowledgement already contains both destinations. Do
     -- not advance the watchdog, repeat a click or overwrite a newer reply.
+end
+-- In Partial VR the game keeps its own camera, and its own double-click on a
+-- unit card. Fly to the unit only if the game did not react to it.
+local function desk_zoom(now)
+    if not desk.id or now<desk.at+.3 then return end
+    local id,from=desk.id,desk.from
+    desk.id=nil
+    if base then return end
+    local c=bm:camera()
+    local p,t=vec(c:position()),vec(c:target())
+    local _,moved=delta(p,from)
+    if moved>6 then report("Double-click on card "..id.." | the game moved the camera") return end
+    local pos=unit_at(id)
+    if not pos then report("Double-click on card "..id.." | no living unit") return end
+    local dx,dz=t[1]-p[1],t[3]-p[3]
+    local len=math.sqrt(dx*dx+dz*dz)
+    if len<.01 then dx,dz,len=0,1,1 end
+    local function ground(x,z) return bm.get_terrain_height and bm:get_terrain_height(x,z) or pos[2] end
+    local height=math.max(14,math.min(45,p[2]-ground(p[1],p[3])))
+    local back=height*1.7
+    local x,z=pos[1]-dx/len*back,pos[3]-dz/len*back
+    local y=math.max(ground(x,z)+10,math.max(pos[2],ground(pos[1],pos[3]))+height)
+    c:move_to(v(x,y,z),v(pos[1],pos[2]+2,pos[3]),.6,false,0,false)
+    report("Double-click on card "..id.." | camera sent to the unit")
 end
 local function tick()
     if not started then
@@ -1181,6 +1266,10 @@ local function tick()
     -- A failed write is retried on the next tick without moving the camera twice.
     flush()
     ticks=ticks+1
+    if desk.id then
+        local ok,msg=pcall(desk_zoom,now)
+        if not ok then report("Card zoom unavailable "..tostring(msg)) end
+    end
     local f = io.open(folder.."pose.txt","r")
     if not f then misses=misses+1;finish_eye(now);return end
     local line = f:read("*l")
@@ -1194,8 +1283,20 @@ local function tick()
         queued_pose=nil
     end
     if not line or #line > 511 or line:sub(1,5) ~= "BVR1 " then return end
+    -- Unit control adds its own part: buttons, sticks, hand and swings.
+    local drive
+    local first,second=line:match("^(.-) U (.*)$")
+    if first then
+        drive={}
+        for token in second:gmatch("%S+") do
+            local n=tonumber(token)
+            if not n or n~=n or math.abs(n)>16777216 then return end
+            drive[#drive+1]=n
+        end
+        if #drive<2 then return end
+    end
     local a = {}
-    for token in line:sub(6):gmatch("%S+") do
+    for token in (first or line):sub(6):gmatch("%S+") do
         local n = tonumber(token)
         if not n or n~=n or math.abs(n)>2147483647 then return end
         a[#a+1]=n
@@ -1248,6 +1349,7 @@ local function tick()
         if id~=session then
             release()
             session,seen,last=id,now,seq
+            desk.serial,desk.id=0,nil
             processed,ticks,misses,extra_eyes=0,0,0,0
             reply(id,seq,1)
             report("Camera handshake acknowledged")
@@ -1257,6 +1359,13 @@ local function tick()
     -- The desktop (3), scroll controls (4) and fixed screen (5) all
     -- leave camera placement to the game.
     if (mode==3 or mode==4 or mode==5) and session==id and seq>last and not base then
+        if #a>=24 and a[12]>desk.serial then
+            desk.serial=a[12]
+            if a[22]==-2 and a[13]>=0 and a[14]>=0 then
+                local ok,card=pcall(card_at,a[13],a[14])
+                if ok and card then desk.id,desk.at,desk.from=card,now,vec(bm:camera():position()) end
+            end
+        end
         reserve_pitch(mode==5)
         scroll_controls(mode==4)
         last,seen=seq,now
@@ -1290,6 +1399,11 @@ local function tick()
         report("Tactical map camera resumed")
     end
     if core then look_at_screen(now) end
+    local unit=_G.WH3VR_UNIT
+    if unit then
+        if drive and not reuse and table.remove(drive)==seq then unit.packet(drive) end
+        if unit.on() then unit.adopt(report);unit.menu(screen.menu~="") else unit=nil end
+    end
     local c=bm:camera()
     local p,t=vec(c:position()),vec(c:target())
     local observed=delta(t,p)
@@ -1314,7 +1428,7 @@ local function tick()
     end
     local off,dir=orient(x,y,z),orient(fx,fy,fz)
     for i=1,3 do off[i]=off[i]+base.pos[i] end
-    if #a>=22 and not follow and not reuse then
+    if #a>=22 and not follow and not unit and not drive and not reuse then
         local ok,msg=pcall(update_hud,a,now,dx,dy,layout)
         if not ok then
             restore_hud()
@@ -1333,6 +1447,25 @@ local function tick()
             local ok,result=pcall(toggle_follow,off,dir)
             if not ok then end_follow("unavailable");result=-1 end
             follow_reply=string.format(" FOLLOW %d %d",action_id,result)
+        elseif kind==-4 then
+            unit=_G.WH3VR_UNIT
+            local result=-3
+            if unit and unit.on() then
+                unit.stop("controller");unit=nil
+                kind_was=-4
+                clear_eyes();floor_state,focus=nil,nil
+                result=0
+            elseif unit then
+                end_follow("unit control")
+                restore_hud()
+                clear_eyes();floor_state,focus=nil,nil
+                result=unit.start(report)
+                if result~=2 then unit=nil elseif drive then unit.packet(drive) end
+            end
+            follow_reply=string.format(" FOLLOW %d %d",action_id,result)
+        elseif kind==-5 then
+            -- The headset follows a unit that was taken over with the keyboard.
+            follow_reply=string.format(" FOLLOW %d %d",action_id,unit and 2 or 0)
         elseif kind>0 then
             local ok,result=pcall(click_spell,a[22],a[23])
             if not ok then report("Spell click error "..tostring(result));result=-3 end
@@ -1358,7 +1491,32 @@ local function tick()
             follow_reply=string.format(" FOLLOW %d -2",action_id)
         end
     end
-    if focus and not follow then
+    if unit and unit.on() then
+        -- The headset places the camera around the man. Until its first packet
+        -- for this mode arrives, stay where the camera is.
+        local ok,placed=pcall(unit.place,off,dir,orient,now)
+        if not ok then
+            report("Unit camera stopped "..tostring(placed))
+            unit.stop("camera error")
+        end
+        off=ok and placed or {unpack(previous and previous.p or p)}
+        blend=0
+    elseif drive and not follow and previous then
+        -- The unit has just been let go. Wait for the player's own camera.
+        off={unpack(previous.p)}
+    end
+    if unit_was and not (unit and unit.on()) then
+        -- Third person hands the game's own camera keys back when it ends.
+        set_controls(false)
+        clear_eyes()
+        if kind_was~=-4 then
+            report("Unit control ended by the game")
+            follow_reply=string.format(" FOLLOW %d -2",action_id)
+        end
+    end
+    kind_was=0
+    unit_was=unit~=nil and unit.on()
+    if focus and not follow and not unit_was and not drive then
         for i=1,3 do off[i]=off[i]+focus[i] end
     end
     local rig,eye=seq,0
@@ -1374,7 +1532,7 @@ local function tick()
         -- start a new left eye if there is no fresher input next tick.
         queued_pose=stereo.clock and rig<seq
     else
-        if not follow and #a>=22 and a[21]>0 and a[19]~=0 and bm.get_terrain_height then
+        if not follow and not unit_was and not drive and #a>=22 and a[21]>0 and a[19]~=0 and bm.get_terrain_height then
             local ok=pcall(floor_camera,off,now,a[21],p[2],stereo and orient(unpack(stereo)))
             if not ok then floor_state=nil end
         end
@@ -1425,6 +1583,7 @@ local function tick()
                   blend,blend>0,fov,false)
         previous={p=off,dir=dir,until_time=now+blend}
     end
+    if unit_was then unit.moved(off,dir,fov) end
     if base.fov~=fov then
         base.fov=fov
         report("Camera move_to FOV "..tostring(fov))
@@ -1452,6 +1611,10 @@ local function tick()
         if stereo then
             motion=motion..string.format(" RIG %d %d",rig,eye)..eye_history()
             remember_eye(rig,eye,off)
+        end
+        if unit_was then
+            local ok,text=pcall(unit.state,now)
+            motion=motion..(ok and text or " UNIT 0 0 0 -1 0 0 1 0 -")
         end
     end
     reply(id,seq,2,err,dot,motion)

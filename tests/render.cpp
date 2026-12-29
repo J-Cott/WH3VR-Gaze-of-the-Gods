@@ -585,7 +585,7 @@ static void testHand() {
     puts("PASS  native Windows move, right trigger click and right grip click event flags");
     puts("PASS  mouse arbitration, drag, order, focus loss and virtual desktop offsets");
     SpellMap m;
-    assert(!m.parse(" S 2000 1500 1570 920 278 10") && !m.valid());
+    assert(!m.parse(" S 2000 1500 1570 920 278 16") && !m.valid());
     assert(m.parse(" S 2000 1500 1570 920 278 3 1570 850 28 1600 920 28 1570 1000 20 K 9 G 1 1500 900 28 X 1 M 1"));
     assert(m.count==3 && m.extras==1 && m.resting==1 && !m.changesWheel(2) && m.changesWheel(3) && !m.changesWheel(4));
     assert(m.parse(" S 2000 1500 1570 920 278 1 1570 850 28 K 9 X 1") && m.changesWheel(1));
@@ -593,8 +593,17 @@ static void testHand() {
     assert(!m.parse(" S 2000 1500 1570 920 278 1 20 10 30") && !m.valid());
     assert(m.parse(" S 2000 1500 1570 920 278 0 K 9 G 1 1570 850 28") && m.valid() && !m.count && m.resting==1);
     assert(m.target(.5f,.25f).x<0 && close(m.peek(.5f,.25f).x,.785f) && m.peek(.1f,.1f).x<0);
-    assert(!m.parse(" S 2000 1500 1570 920 278 0 K 9") && !m.parse(" S 2000 1500 1570 920 278 0 K 9 G 7 1 1 1"));
+    assert(!m.parse(" S 2000 1500 1570 920 278 0 K 9") && !m.parse(" S 2000 1500 1570 920 278 0 K 9 G 13 1 1 1"));
     puts("PASS  spells on cooldown can be read but never cast");
+    // Army abilities above the wheel: a taller window with the same wheel.
+    assert(m.parse(" S 2000 1500 1570 920 278 1 1570 850 28 K 9") && m.tall()==1 && !m.rise);
+    const float base=m.y,wide=m.dx;
+    assert(!m.parse(" S 2000 1500 1570 920 278 2 1570 850 28 1570 600 38 K 9") && !m.valid());
+    assert(m.parse(" S 2000 1500 1570 920 278 2 1570 850 28 1570 600 38 K 9 X 1 Y 238"));
+    assert(close(m.tall(),516.f/278) && close(m.y,base-238/1500.f) && close(m.dy,516/1500.f) && m.dx==wide);
+    assert(m.target(.5f,57.f/516).button==2 && m.target(.5f,307.f/516).button==1);
+    assert(!m.parse(" S 2000 1500 1570 920 278 1 1570 850 28 K 9 Y 500") && !m.valid());
+    puts("PASS  a taller window reaches the army abilities above the wheel");
     assert(m.parse(" S 2000 1500 1570 920 278 1 1570 850 28\n"));
     assert(close(m.target(.5f,.25f).x,.785f) && m.target(.5f,.5f).x<0);
     puts("PASS  spell payload validation and snap restricted to button circles");
@@ -764,10 +773,109 @@ static void testModels(ID3D11Device* dev,ID3D11DeviceContext* ctx) {
     assert(!r.scene.mist);
     wrist.tracked[0]=wrist.tracked[1]=true;
     printf("PASS  %d light wisps stay within %.0f cm of the hands and fade when tracking stops\n",TrackedScene::wispCount,reach*100);
+    {
+        // A unit under control: a sword and a guard in skeletal hands, three
+        // bars above the left hand and no laser until the unit shoots.
+        cfg.controls.laser.opacity=2;
+        auto& f=r.scene.fighter;
+        wrist.leftGrip=1;f.on=f.sword=f.block=true;f.health=.7f;f.stamina=.4f;f.ammo=.9f;
+        const auto left=wrist.grips[0],right=wrist.grips[1];
+        // Fists upright, as the runtime reports a held sword.
+        wrist.grips[1].orientation={.50f,-.16f,-.06f,.85f};wrist.grips[1].position={.17f,-.10f,-.55f};
+        wrist.grips[0].orientation={.42f,.10f,.05f,.90f};wrist.grips[0].position={-.17f,-.05f,-.50f};
+        for(int i=0;i<60;i++) r.scene.build(wrist,cfg.controls,viewer,false,0,.014f);
+        assert(!r.scene.beam && !r.scene.marker && r.scene.parts.size()<=ModelPass::maxParts);
+        const auto parts=r.scene.parts.size()-r.scene.mist;assert(parts==5+12+6);
+        const V tip=r.scene.parts[0].centre+r.scene.parts[0].z,hand=vec(wrist.grips[1].position);
+        assert(tip.y>hand.y+.45f && (tip-hand).unit().dot(head(wrist.grips[1].orientation).forward.unit())>.999f);
+        r.project(r.frames[0],target.Get(),w,h,view,cfg);assert(r.modelsEnabled);
+        ctx->CopyResource(read.Get(),tex.Get());
+        D3D11_MAPPED_SUBRESOURCE m{};check(ctx->Map(read.Get(),0,D3D11_MAP_READ,0,&m),"sword");
+        if(getenv("BVR_PREVIEW")) {
+            FILE* o=nullptr;fopen_s(&o,"build/sword.ppm","wb");fprintf(o,"P6 %d %d 255\n",w,h);
+            for(int y=0;y<h;y++) for(int x=0;x<w;x++) {
+                auto c=reinterpret_cast<unsigned*>(static_cast<char*>(m.pData)+y*m.RowPitch)[x];
+                fputc(c>>16&255,o);fputc(c>>8&255,o);fputc(c&255,o);
+            }
+            fclose(o);
+        }
+        ctx->Unmap(read.Get(),0);
+        // Shooting: the laser is back and reaches as far as the shot.
+        f.sword=f.block=false;f.beam=true;
+        const V place=wrist.rayStart+wrist.ray*40;
+        r.scene.build(wrist,cfg.controls,viewer,true,0,.014f,&place);
+        assert(r.scene.beam && r.scene.marker==2 && close(r.scene.beamEnd.z,place.z));
+        assert(r.scene.parts.size()<=ModelPass::maxParts);
+        wrist.leftGrip=0;f={};wrist.grips[0]=left;wrist.grips[1]=right;
+        r.scene.build(wrist,cfg.controls,viewer,true);
+        puts("PASS  sword, guard and strength bars of a unit under control");
+    }
     cfg.controls.model=Controls::Hidden;
     r.scene.build(wrist,cfg.controls,viewer,true);
     assert(r.scene.parts.size()==2 && r.scene.marker && !r.scene.handParts);
     {
+        auto& icon=r.mapCursor;
+        assert(icon.load(dev,LoadCursorW(nullptr,MAKEINTRESOURCEW(32512))));
+        assert(icon.view && icon.changes==1 && icon.hotX<.5f);
+        assert(icon.load(dev,LoadCursorW(nullptr,MAKEINTRESOURCEW(32515))));
+        assert(icon.changes==2 && icon.hotX>.2f);
+        // The same picture again costs no new texture.
+        assert(icon.load(dev,LoadCursorW(nullptr,MAKEINTRESOURCEW(32515))) && icon.changes==2 && icon.size>0);
+        {
+            // WH3 draws in a child of its window, and only the outer one can
+            // be in front. 0.46.0 compared the two and never showed a cursor.
+            HWND outer=CreateWindowExW(0,L"STATIC",L"Game",WS_OVERLAPPEDWINDOW|WS_VISIBLE,60,60,320,240,nullptr,nullptr,nullptr,nullptr);
+            HWND inner=CreateWindowExW(0,L"STATIC",L"Warscape",WS_CHILD|WS_VISIBLE,0,0,300,200,outer,nullptr,nullptr,nullptr);
+            HWND other=CreateWindowExW(0,L"STATIC",L"Other",WS_OVERLAPPEDWINDOW,60,60,320,240,nullptr,nullptr,nullptr,nullptr);
+            assert(outer && inner && other);
+            assert(sameWindow(inner,outer) && sameWindow(outer,inner) && sameWindow(inner,inner));
+            assert(!sameWindow(inner,other) && !sameWindow(inner,nullptr) && !sameWindow(nullptr,outer));
+            SetForegroundWindow(outer);
+            SetCursor(LoadCursorW(nullptr,MAKEINTRESOURCEW(32512)));
+            MapCursor live;
+            live.update(dev,inner,true);
+            // Windows may refuse to bring a test window to the front.
+            const bool front=GetForegroundWindow()==outer;
+            assert(front==MapCursor::inFront(inner));
+            if(front) assert(strcmp(live.state,"other window"));
+            else assert(!live.active);
+            printf("Cursor of a game that draws in a child window | in front %d | %s\n",int(front),live.state);
+            DestroyWindow(other);DestroyWindow(outer);
+        }
+        icon.active=true;cfg.campaign=true;
+        V location={0,0,-2};
+        r.scene.build(wrist,cfg.controls,viewer,true,2,0,&location);
+        r.scene.placeIcon(viewer,.1f,.75f);
+        auto& iconQuad=r.scene.parts.back();
+        V error=iconQuad.centre+iconQuad.x*(-.8f)+iconQuad.y*(-.5f)-location;
+        assert(r.scene.marker==2 && iconQuad.z.x==7 && error.dot(error)<1e-8f);
+        r.project(r.frames[0],target.Get(),w,h,view,cfg);
+        assert(r.modelsEnabled);
+        auto pixelsAtTarget=[&]() {
+            ctx->CopyResource(read.Get(),tex.Get());
+            D3D11_MAPPED_SUBRESOURCE m{};
+            check(ctx->Map(read.Get(),0,D3D11_MAP_READ,0,&m),"campaign cursor read");
+            std::vector<unsigned> pixels;
+            for(int y=h/2-50;y<h/2+50;y++) {
+                auto row=reinterpret_cast<unsigned*>(static_cast<char*>(m.pData)+y*m.RowPitch);
+                pixels.insert(pixels.end(),row+w/2-70,row+w/2+70);
+            }
+            ctx->Unmap(read.Get(),0);return pixels;
+        };
+        auto cross=pixelsAtTarget();
+        assert(icon.load(dev,LoadCursorW(nullptr,MAKEINTRESOURCEW(32512))));
+        r.project(r.frames[0],target.Get(),w,h,view,cfg);
+        assert(cross!=pixelsAtTarget());
+        r.scene={};r.pointer={.5f,.5f};
+        r.project(r.frames[0],target.Get(),w,h,view,cfg);
+        auto mouseIcon=pixelsAtTarget();
+        icon.update(dev,nullptr,false);assert(!icon.active && !strcmp(icon.state,"not wanted"));
+        r.project(r.frames[0],target.Get(),w,h,view,cfg);
+        assert(mouseIcon!=pixelsAtTarget());
+        r.pointer={};
+        cfg.campaign=false;r.scene.build(wrist,cfg.controls,viewer,true);
+        assert(!r.scene.iconMarker && r.scene.marker==1);
+        puts("PASS  Windows campaign cursor changes, laser hotspot, ground ring and fallback");
         // The rings behind the hands: every shade from black to pale blue,
         // and inside a see-through view of the wheel in the game picture.
         std::vector<unsigned> game(w*h,0xffb08a5cu);
@@ -1887,8 +1995,9 @@ int main() {
         board.debug=false;
         puts("PASS  six page tabs and all lines of the debug page");
         board.aim(mid.pos,{-.412f,-.302f,-1});
-        for(int tab=0;tab<6;tab++) if(getenv("BVR_PREVIEW")) {
-            board.guide=tab==3;board.options=tab==4;board.debug=tab==5;
+        for(int tab=0;tab<7;tab++) if(getenv("BVR_PREVIEW")) {
+            wrist.fighting=tab==6;
+            board.guide=tab==3 || tab==6;board.options=tab==4;board.debug=tab==5;
             board.controls=tab==1;board.laser=tab==2;
             if(tab) board.aim(mid.pos,{-.16f,.16f,-1});
             Settings menuSettings;menuSettings.read(fs::absolute(L"mod\\settings.ini").wstring());
@@ -1901,7 +2010,7 @@ int main() {
             D3D11_MAPPED_SUBRESOURCE m{};
             check(context->Map(read.Get(),0,D3D11_MAP_READ,0,&m),"read menu");
             FILE* f=nullptr;
-            assert(!fopen_s(&f,tab==5?"build/debug.bmp":tab==4?"build/options.bmp":tab==3?"build/guide.bmp":tab==2?"build/laser.bmp":tab?"build/controls.bmp":"build/wrist.bmp","wb"));
+            assert(!fopen_s(&f,tab==6?"build/unit.bmp":tab==5?"build/debug.bmp":tab==4?"build/options.bmp":tab==3?"build/guide.bmp":tab==2?"build/laser.bmp":tab?"build/controls.bmp":"build/wrist.bmp","wb"));
             BITMAPINFOHEADER h{};h.biSize=sizeof(h);h.biWidth=Board::width;h.biHeight=-Board::height;
             h.biPlanes=1;h.biBitCount=32;
             BITMAPFILEHEADER hdr{};hdr.bfType=0x4d42;hdr.bfOffBits=sizeof(hdr)+sizeof(h);
@@ -1911,6 +2020,7 @@ int main() {
             fclose(f);
             context->Unmap(read.Get(),0);
         }
+        wrist.fighting=false;
         wrist.magic=true;
         assert(wrist.crop.parse(" S 2000 1500 300 300 200 1 300 300 20"));
         assert(ui.update(device.Get(),context.Get(),wrist,mid,cfg,{3840,4080},true));
@@ -1928,16 +2038,73 @@ int main() {
             return n;
         };
         const int bare=above();
-        assert(ui.tip.parseTip(" H 2000 1500 60 700 90 60"));
+        UnitInfo place;
+        auto text=[&](const char* at) {
+            assert(place.parseTip(at));
+            auto& pic=renderer.tips.pictures[0];
+            assert(renderer.copyTip(pic,renderer.frames[0].texture.Get(),place));
+            pic.rect=place;renderer.tips.shown=0;ui.tip=renderer.tips.rect();renderer.tipAway=place;
+        };
+        text(" H 2000 1500 60 700 90 60");
         const int shown=above();
         // The picture behind is magenta. The tooltip itself is red.
         assert(shown<bare-5 && sample(0,32,32)==0xff0000ff);
         // A tooltip opened over the wheel. Show the icons kept from before.
-        assert(ui.tip.parseTip(" H 2000 1500 200 200 200 200"));
+        text(" H 2000 1500 200 200 200 200");
         above();assert(sample(0,32,32)==0xff0000ff);
         renderer.keepWheel(renderer.frames[1],wrist.crop);
         assert(sample(0,32,32)==0xff00ff00);
-        ui.tip={};above();assert(sample(0,32,32)==0xff0000ff);
+        // Where the wheel does not lie under the tooltip it stays live.
+        place.x=.8f;renderer.tipAway=place;above();assert(sample(0,32,32)==0xff0000ff);
+        renderer.tips.clear();renderer.tipAway={};ui.tip={};above();assert(sample(0,32,32)==0xff0000ff);
+        {
+            // Twice the height upwards: the same width, the same lower edge.
+            auto rows=[&] {
+                int n=0,low=0;
+                assert(ui.update(device.Get(),context.Get(),wrist,mid,cfg,{3840,4080},true));
+                for(int y=0;y<64;y++) if(sample(0,32,y)!=0xffff00ff) {++n;low=y;}
+                return std::pair<int,int>{n,low};
+            };
+            const auto flat=rows();const auto was=wrist.panel;const auto old=wrist.crop;
+            assert(wrist.crop.parse(" S 2000 1500 300 300 200 1 300 300 20 K 1 Y 100"));
+            const float tall=wrist.crop.tall();assert(close(tall,1.5f));
+            wrist.panel.up=was.up*tall;wrist.panel.origin=was.origin+wrist.panel.up*(.5f-.5f/tall);
+            const auto high=rows();
+            printf("   window rows %d to %d, lowest %d to %d\n",flat.first,high.first,flat.second,high.second);
+            assert(high.first>flat.first && std::abs(high.second-flat.second)<=1);
+            wrist.panel=was;wrist.crop=old;rows();
+        }
+        {
+            // The game drops its tooltip over and over. The wrist must not blink.
+            Renderer::TipKeeper k;int copies=0;
+            auto copy=[&](Renderer::TipKeeper::Picture&,const UnitInfo&) {++copies;return true;};
+            UnitInfo a,b,none;
+            assert(a.parseTip(" H 2000 1500 60 700 90 60") && b.parseTip(" H 2000 1500 60 700 90 160"));
+            ULONGLONG t=5000;int gone=0,changes=0,last=-1;
+            for(;t<5150;t+=11) {k.update(7,a,t,copy);assert(k.shown<0);}
+            for(;t<5250;t+=11) k.update(7,a,t,copy);
+            assert(k.shown>=0 && k.shownKey==7);
+            for(;t<15000;t+=11) {
+                // 400 ms there, 250 ms away, as when two owners move the cursor.
+                k.update(7,(t/50)%13<8?a:none,t,copy);
+                gone+=k.shown<0;changes+=last!=k.shown;last=k.shown;
+                assert(k.shownKey==7 && k.rect().dy==a.dy);
+            }
+            assert(!gone);
+            // The next icon: the old text stays until the new one is steady.
+            for(int i=0;i<60;i++,t+=11) {
+                k.update(8,i<9?a:i<20?none:b,t,copy);assert(k.shown>=0);
+                assert(i<38 || k.shownKey==8);assert(k.shownKey==7 || k.rect().dy==b.dy);
+            }
+            // An icon without a tooltip does not keep the text of another.
+            for(int i=0;i<70;i++,t+=11) k.update(9,none,t,copy);
+            assert(k.shown<0);
+            // Never steady: still show something. Leaving clears it at once.
+            for(int i=0;i<110;i++,t+=11) k.update(10,i%4<2?a:i%4==2?b:none,t,copy);
+            assert(k.shown>=0 && k.shownKey==10);
+            k.update(0,a,t,copy);assert(k.shown<0 && !k.view());
+            puts("PASS  wrist tooltip stays put while the game opens and closes its own");
+        }
         puts("PASS  game tooltip appears above the wheel and the icons stay visible under it");
         wrist.magic=false;wrist.mapVisible=true;
         assert(wrist.mapCrop.parse(" M 2000 1500 1360 100 200 200"));

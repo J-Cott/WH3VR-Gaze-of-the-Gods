@@ -6,10 +6,12 @@
 #include "timing.h"
 #include "lens.h"
 #include "paired.h"
+#include "swing.h"
 #include <atomic>
 #include <reshade.hpp>
 #include <memory>
 #include <chrono>
+#include <map>
 #include <Xinput.h>
 
 namespace bvr {
@@ -45,6 +47,17 @@ struct App {
     int slot=-1;
     bool oldPartial=false,oldHead=false,announced=false;
     bool replyPending=false;
+    // A quick second click on a unit card. The game's own double-click moves
+    // the camera to the unit. The script checks that and helps if it has not.
+    TouchTaps flatTaps;
+    CardAction flatAction{};
+    bool flatAsk=false;
+    void watchTaps(int before,Pointer at) {
+        if(at.x<0 && flat.hand.held==before) return;
+        if(flatTaps.update(before,flat.hand.held,at,GetTickCount64())!=TouchTaps::Next) return;
+        flatAction.tap(flatTaps.anchor,TouchTaps::Next);flatAsk=true;
+        link.log("Partial VR | double-click %d | %.4f %.4f",flatAction.serial,flatAction.x,flatAction.y);
+    }
     ULONGLONG nextPad=0,nextPulse=0;
     void status(const char* message) {
         link.log("Partial VR | %s",message);
@@ -101,6 +114,108 @@ struct App {
         }
     } followHud;
     int uiShown=-1;
+    // One unit under control: the third-person mod plays it, the headset is
+    // the camera and the controllers are its keys.
+    struct UnitControl {
+        bool on=false,asked=false,leaving=false,noMods=false,instead=false;
+        bool runs=false,oldClick=false,oldView=false,oldX=false,flicked=false,spentTrigger=false,adopted=false;
+        int flick=0,hits=0,hurts=0;
+        ULONGLONG xSince=0,named=0,helped=0;
+        UnitState state;
+        SwordArm arm;
+        float glow=0;
+        char shown[48]{};
+        // The packet carries the controllers from the request to the end.
+        bool drives() const {return (on || asked) && !leaving;}
+        bool sword() const {return on && !state.has(UnitState::Ranged) && !state.has(UnitState::Armed);}
+    } unit;
+    // Fill in the controllers for the script, once per frame.
+    void driveUnit(const Wrist& w,const Pose& mid,bool live,XrTime time) {
+        auto& d=link.drive;
+        d.on=unit.drives();
+        if(!d.on) return;
+        d.buttons=0;d.x=d.y=d.zoom=0;d.yaw=rig.yaw;
+        if(w.oriented[1]) {
+            d.hand=rig.local(vec(w.aims[1].position)-mid.pos);
+            d.point=rig.local(w.aimValid?w.ray:head(w.aims[1].orientation).forward);
+        }
+        const V reach=d.hand;
+        if(std::sqrt(reach.dot(reach))>4) d.hand={};
+        auto press=[&](bool down,UnitDrive::Button b) {if(down) d.buttons|=b;};
+        auto rest=[&] {unit.arm.lose();unit.runs=false;unit.oldX=false;unit.spentTrigger=true;};
+        if(!live || !unit.on) {rest();return;}
+        const auto now=GetTickCount64();
+        auto dead=[](float v) {return std::copysign(std::clamp((std::abs(v)-.18f)/.72f,0.f,1.f),v);};
+        const auto l=w.stickPos[0],r=w.stickPos[1];
+        // A round dead zone keeps every direction of the walk.
+        const float size=std::sqrt(l.x*l.x+l.y*l.y);
+        if(size>.18f) {const float k=std::min(1.f,(size-.18f)/.72f)/size;d.x=l.x*k;d.y=l.y*k;}
+        if(size<=.18f) unit.runs=false;
+        if(w.leftClick && !unit.oldClick && !w.rightClick) unit.runs=!unit.runs;
+        unit.oldClick=w.leftClick;
+        press(unit.runs && size>.18f,UnitDrive::Sprint);
+        if(!w.triggerDown) unit.spentTrigger=false;
+        if(w.xDown) {
+            // X and the right stick choose an ability, X and the trigger use it.
+            if(!unit.oldX) {unit.xSince=now;unit.flicked=false;unit.flick=0;unit.named=0;}
+            const int side=r.x>.6f?1:r.x<-.6f?-1:std::abs(r.x)<.3f?0:unit.flick;
+            if(side && side!=unit.flick) {d.pick+=side;unit.flicked=true;unit.named=0;}
+            unit.flick=side;
+            if(w.triggerDown && !unit.spentTrigger) {++d.cast;unit.spentTrigger=unit.flicked=true;}
+            if(!unit.named || now-unit.named>1700 || strcmp(unit.shown,unit.state.ability)) {
+                unit.named=now;strcpy_s(unit.shown,unit.state.ability);
+                xr->renderer.overlay.show("%d   %s%s",unit.state.slot,unit.state.ability,
+                    unit.state.has(UnitState::AbilityReady)?"":"   /   Not ready");
+            }
+        } else {
+            // A short tap on X alone uses the ability shown last.
+            if(unit.oldX && !unit.flicked && now-unit.xSince<280) ++d.cast;
+            press(w.triggerDown && !unit.spentTrigger,UnitDrive::Attack);
+            press(w.bDown,UnitDrive::Mode);press(w.aDown,UnitDrive::Jump);
+            if(std::abs(r.y)>std::abs(r.x)*1.2f) d.zoom=dead(r.y);
+            press(w.leftDown,UnitDrive::Lock);
+        }
+        unit.oldX=w.xDown;
+        press(w.rightClick && !w.leftClick && !w.bothDown,UnitDrive::View);
+        press(w.menuDown && w.leftGrip<.4f,UnitDrive::Fly);
+        const bool fence=cfg.controls.swordArm && unit.sword() && w.tracked[1];
+        bool guard=false;
+        if(fence) {
+            const auto look=Basis(mid.axes);
+            const bool was=unit.arm.charged;
+            const auto hit=unit.arm.update(vec(w.grips[1].position)-mid.pos,swordPose(w.grips[1],cfg.controls.swordTilt).forward,look,time);
+            // Only a lord, hero or monster can guard. A man in a regiment cannot.
+            guard=unit.arm.guard && unit.state.has(UnitState::Single);
+            if(unit.arm.charged && !was) w.pulse(xr->session,true,.35f,.05f);
+            if(hit!=SwordArm::Nothing) {
+                ++d.swings;d.heavy=hit==SwordArm::Heavy;
+                w.pulse(xr->session,true,d.heavy?.45f:.22f,d.heavy?.09f:.05f);
+                if(d.swings<=60 || d.swings%50==0)
+                    link.log("Sword | swing %d | heavy %d | %.1f m/s",d.swings,int(d.heavy),unit.arm.speed);
+            }
+        } else unit.arm.lose();
+        press(w.leftGrip>.5f || guard,UnitDrive::Block);
+    }
+    // What the script says about the unit, with every reply.
+    void hearUnit(const UnitState& s) {
+        auto& w=xr->wrist;
+        if(s.on && unit.on) {
+            if(s.hits!=unit.hits) w.pulse(xr->session,true,.85f,.10f);
+            if(s.hurts!=unit.hurts) {w.pulse(xr->session,false,.6f,.09f);w.pulse(xr->session,true,.35f,.06f);}
+            if(s.has(UnitState::Ranged)!=unit.state.has(UnitState::Ranged)) {
+                xr->renderer.overlay.show(s.has(UnitState::Ranged)?"Ranged   /   Aim with the right hand":"Melee   /   Swing the sword");
+                link.log("Unit control | ranged %d",int(s.has(UnitState::Ranged)));
+            }
+        }
+        if(s.on && unit.on && s.has(UnitState::Armed) && !unit.state.has(UnitState::Armed))
+            xr->renderer.overlay.show("%s   /   Point and pull the trigger   /   B cancels",s.ability);
+        unit.hits=s.hits;unit.hurts=s.hurts;
+        if(s.on) unit.state=s;
+    }
+    void letUnitGo() {
+        unit.on=unit.asked=unit.leaving=unit.adopted=false;unit.state={};unit.arm.lose();
+        link.drive.on=false;
+    }
     GroupKeys groupKeys;
     int groupMask=0,groupMade=0;bool groupsRead=false,unitsChosen=false,groupDown=false,groupHeld=false;
     int followRequest=0;
@@ -145,6 +260,85 @@ struct App {
     CardDrag drag;
     bool inMap=false;
     ULONGLONG mapReturn=0;
+    // Campaign map. The script tells which screen owns the camera.
+    bool flatScene=false,heightKnown=false,flipped=false,mapNoted=false;
+    float mapBase=0,mapFloor=0;
+    HudRegions mapHud;
+    float renderedHud() const {return xr?xr->renderer.hudShown:1;}
+    float mapHeight(const Pose& mid) const {
+        return std::max(4.2f,mapBase+rig.command(mid,cfg.scale).pos.y);
+    }
+    void enterCampaign() {
+        cfg.campaign=true;cfg.scale=cfg.campaignScale;cfg.sign=1;
+        cfg.fov=cfg.initialFov=cfg.wideFov=campaignFov;
+        cfg.hudScale=.74f;cfg.pairFallback=false;
+        cfg.controls.useMap(true);
+        matched={{},0,cfg.fov,cfg.initialFov};
+        link.log("Campaign map | scale %d | fixed lens %.2f deg",cfg.scale,2*std::atan(halfTan(cfg.fov))*57.29578f);
+    }
+    // Find the ground under the laser in the picture that is on show now.
+    Pointer pointAtMap(const Pose& head,Pointer& onFlat) {
+        auto& r=xr->renderer;
+        const auto& w=xr->wrist;
+        const auto now=GetTickCount64();
+        const float scale=float(cfg.scale);
+        float answer[4]{};TraceState::Ray ray;
+        if(r.laserAnswer(answer,ray)) ground.answer(answer,ray,scale,now);
+        if(auto* f=r.depthFrame())
+            onGround=ground.place(vec(xr->views[r.sync.drawn].pose.position),f->camera.pos.y,w.rayStart,w.ray,scale,now);
+        else if(heightKnown) {
+            const float above=mapBase+rig.command(head,cfg.scale).pos.y-(mapFloor-4.2f);
+            onGround=ground.level(centre(xr->views).pos,std::max(.5f,above)/scale,w.rayStart,w.ray);
+        }
+        traceLaser(r,xr->views,cfg,rig.yaw,w.rayStart,w.ray);
+        r.askPaint(r.splits(r.frames[r.sync.drawn],cfg),now);
+        // The click meets the camera that was asked for last, which is newer
+        // than the picture on show. They differ while the head turns.
+        Frame next;
+        next.valid=r.frames[0].valid;next.aspect=r.frames[0].aspect;
+        next.axes=r.frames[0].axes;next.yaw=r.frames[0].yaw;
+        next.cameraFov=r.frames[0].cameraFov;next.baseFov=r.frames[0].baseFov;
+        const auto& q=paired.requests[paired.latest%PairedEyes::capacity];
+        if(onGround && q.number && q.number==paired.latest) {next.axes=q.view.axes;next.yaw=q.view.yaw;}
+        const V* place=onGround?&ground.point:nullptr;
+        Pointer at=pointAt(next,xr->views,cfg,rig.yaw,w.rayStart,w.ray,&r,&onFlat,place,&aim,&scenery);
+        if(hand.held) {
+            // Losing the target would let go of the button, and an army would
+            // march to the last place. Follow the laser below a hidden panel,
+            // and wait at the edge of the picture until it comes back.
+            if(aim==Aim::Hidden) at=pointAt(next,xr->views,cfg,rig.yaw,w.rayStart,w.ray,nullptr,nullptr,place);
+            if(at.x<0) at=mapTarget;
+        }
+        if(at.x>=0) mapTarget=at;
+        return at;
+    }
+    void logAim() {
+        static constexpr const char* names[]={"nothing","panel","map","hidden panel"};
+        const auto* f=xr->renderer.depthFrame();
+        V at{};float away=0;
+        if(onGround && f) {
+            const V d=ground.point-vec(xr->views[xr->renderer.sync.drawn].pose.position);
+            away=std::sqrt(d.dot(d));
+            at=f->camera.pos+battlefield(battleBase,rig.local(d),cfg.sign)*float(cfg.scale);
+        }
+        link.log("Map pointer on %s | place %.2f %.2f height %.2f | %.2f m away | edge %d | from the eye %d | answers %d | depth %d | paint %d | trigger %d grip %d",
+                 names[int(aim)],at.x,at.z,at.y,away,int(ground.edge),int(ground.straight),ground.answers,int(f!=nullptr),
+                 int(xr->renderer.paint.map.known),int(xr->wrist.select),int(xr->wrist.order));
+    }
+    // Everything needed to see from the log why two eyes did not match.
+    void logCampaign() {
+        link.log("Campaign camera | buffer %u bytes | candidate %d | searched %d | measured %d | placed %d | unplaced %d | heights hidden %d | offsets learned %d (%.2f %.2f %.2f) | mirrored %d",
+                 sceneView.bytes,SceneView::skipDraws,sceneView.searched,paired.measured,paired.synced,paired.unplaced,paired.hiddenHeights,paired.offsets,
+                 paired.shift.x,paired.shift.y,paired.shift.z,int(flipped));
+        auto& p=paired;
+        link.log("Campaign camera | drawn at %.3f %.3f %.3f facing %.4f %.4f %.4f | asked %.3f %.3f %.3f facing %.4f %.4f %.4f",
+                 p.lastDraw.x,p.lastDraw.y,p.lastDraw.z,p.lastForward.x,p.lastForward.y,p.lastForward.z,
+                 p.lastTarget.x,p.lastTarget.y,p.lastTarget.z,p.lastAim.x,p.lastAim.y,p.lastAim.z);
+        if(sceneView.dumped) for(int i=0;i<18;i+=2) {
+            const float* m=sceneView.dump+4*i;
+            link.log("Campaign buffer | row %d | %.5f %.5f %.5f %.5f | %.5f %.5f %.5f %.5f",i,m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7]);
+        }
+    }
     bool oldRoll=false,oldPlus=false,oldMinus=false,oldFresh=false,oldQuality=false,oldLayout=false;
     bool moveHud=true;
     int startQuality=100,lastWidth=0,lastSceneFov=0;
@@ -162,6 +356,25 @@ struct App {
     }
     int liftDir=0;
     float terrainGoal=20;
+    // Where the laser meets the campaign map, and what it points at.
+    MapLaser ground;
+    Aim aim=Aim::None;
+    bool onGround=false;
+    // The last short click, for the campaign script. Slot 1 is a panel.
+    CardAction mapClick{};
+    Pointer clickAt{};
+    ULONGLONG clickSince=0;
+    void noteClick(int before,int held,Pointer at,Aim on,ULONGLONG now) {
+        if(held==1 && before!=1) {clickAt=at;clickAt.button=on==Aim::Panel?1.f:2.f;clickSince=now;}
+        if(before!=1 || held==1 || clickAt.x<0) return;
+        const Pointer from=clickAt;clickAt={};
+        const bool still=at.x>=0 && std::abs(at.x-from.x)+std::abs(at.y-from.y)<.02f;
+        if(!still || now-clickSince>700) return;
+        mapClick.set(from.x,from.y);mapClick.slot=int(from.button);
+    }
+    Pointer mapTarget{},scenery{};
+    StepAside stepAside{};
+    int asides=0;
     bool probingGround=false;
     WindowMouse mouse;
     SpellMap spells,abilities;
@@ -183,7 +396,8 @@ struct App {
         auto& r=xr->renderer;
         const auto now=GetTickCount64();
         r.splitWanted=cfg.clean && cfg.liveHud;
-        const bool on=cfg.paired() && r.splitWanted && !r.split.failed && !r.filterFailed;
+        // No interface, nothing to separate. The search would only lose its place.
+        const bool on=cfg.paired() && r.splitWanted && !r.split.failed && !r.filterFailed && !r.noHud;
         int found=0;
         if(on && !gameMenu) {
             Frame* newest=nullptr;
@@ -209,7 +423,8 @@ struct App {
             sync.active=false;sync.older.measured=false;
             for(auto& f:xr->renderer.frames) f.measured=false;
         }
-        paired={};sceneView={};history={};eye=0;confirmed=false;
+        const V shift=paired.shift;
+        paired={};paired.shift=shift;sceneView={};history={};eye=0;confirmed=false;
         pipeline.discard(link.seq);
         if(xr) xr->renderer.frames[1].valid=false;
     }
@@ -297,7 +512,11 @@ struct App {
     int tipSlot=0;
     ULONGLONG tipSince=0,tipLast=0;
     Pointer tipReturn{};
-    bool tipMoved=false;
+    bool tipMoved=false,tipWas=false;
+    Pointer tipPlace{},tipIcon{};
+    int tipKey=0,tipDrops=0,tipHides=0;
+    ULONGLONG tipGoneAt=0;
+    std::map<int,UnitInfo> tipPlaces;
     float barFade=1;
     bool edge(int vk,bool& old,int alternate=0) {
         if(tapKey && (tapKey==vk || (alternate && tapKey==alternate))) {tapKey=0;return true;}
@@ -341,16 +560,19 @@ struct App {
                     Controls::strengths[command==Command::HeadSmooth?cfg.controls.headSmooth:cfg.controls.aimSmooth]);
             else if(command==Command::ResetCards) display.show("HUD sizes and positions reset");
             else if(command==Command::FadeBar) display.show("Unit bar   /   %s",cfg.controls.fadeBar?"Fades when idle":"Solid");
+            else if(command==Command::PlayUnit) {unit.noMods=false;display.show(cfg.controls.playUnit?"L grip + Menu   /   Control the unit":"L grip + Menu   /   Unit camera");}
+            else if(command==Command::SwordSwing) display.show(cfg.controls.swordArm?"Swing the right hand to strike":"Right trigger strikes");
             else if(command==Command::AutoStart) display.show(cfg.controls.autoStart?"Battles start in VR":"Ctrl + Space starts VR");
             else display.show("Controller layout saved");
         }
         if(saveAnglesAt && (!xr->wrist.open || GetTickCount64()>=saveAnglesAt)) saveAngles();
         if(edge('U',oldLayout)) {
             moveHud=!moveHud;
-            display.show("Battle HUD layout   %s",moveHud?"VR":"Original");
+            display.show("HUD layout   %s",moveHud?"VR":"Original");
             link.log("Native HUD repositioning %d",int(moveHud));
         }
-        if(command==Command::Detail) {
+        if(command==Command::Detail && cfg.campaign) display.show("Campaign map   /   The game sets the field of view");
+        else if(command==Command::Detail) {
             cfg.setDetail((cfg.detail+1)%4);
             scheduleLens();
             auto& src=xr->renderer.frames[0];
@@ -492,6 +714,7 @@ struct App {
             display.show("Peripheral squeeze   %s",cfg.sideFit?"On":"Off");
             link.log("SideFit=%d | submissions %d",cfg.sideFit,submits);
         }
+        if(cfg.campaign) steps=0;
         if(reset || steps) {
             if(reset) cfg.fov=cfg.initialFov;
             else cfg.changeFov(steps);
@@ -567,15 +790,15 @@ struct App {
         connected=anchored=confirmed=false;pipeline={};
         cfg.read((link.folder/L"settings.ini").wstring());
         cfg.controls.load((link.folder/L"controllers.ini").wstring());
-        spells={};abilities={};stats={};radar={};spellTime=0;oldCursor=oldTrigger=oldGrip=false;spellReply=liftDir=0;cfg.terrain=terrainGoal=20;probingGround=false;
+        spells={};abilities={};stats={};radar={};spellTime=0;oldCursor=oldTrigger=oldGrip=false;spellReply=liftDir=0;cfg.terrain=terrainGoal=20;probingGround=false;ground={};aim=Aim::None;onGround=false;stepAside={};asides=0;
         initialView=cfg.viewPercent;initialLift=cfg.hudLift;held=turnDir=0;
         initialSharp=cfg.sharp;initialSide=cfg.sideFit;oldF11=oldSides=false;
         matched={{},0,cfg.fov,cfg.initialFov};
-        following=oldInsert=false;followRequest=0;followAsked=0;followHud={};uiShown=-1;
+        following=oldInsert=false;followRequest=0;followAsked=0;followHud={};uiShown=-1;unit={};link.drive={};
         groupKeys={};groupMask=groupMade=0;groupsRead=unitsChosen=groupDown=groupHeld=false;
         resetClicks();action={};leftBracket=rightBracket=false;
-        tapKey=0;tooltip={};gameMenu=false;tipSlot=0;tipMoved=false;barFade=1;
-        hudMode={};headset={};panels={};barSurface={};armySurface={};drag={};inMap=cfg.tactical=false;mapReturn=0;cfg.correction={};lateFrames=supplemental=0;longest=0;
+        tapKey=0;tooltip={};gameMenu=false;tipSlot=0;tipMoved=tipWas=false;tipDrops=tipHides=0;tipPlaces.clear();barFade=1;
+        hudMode={};headset={};panels={};barSurface={};armySurface={};drag={};inMap=cfg.tactical=false;mapReturn=0;link.drawn={};flatScene=heightKnown=flipped=mapNoted=false;mapHud={};mapBase=mapFloor=0;cfg.correction={};lateFrames=supplemental=0;longest=0;
         oldRoll=oldPlus=oldMinus=oldFresh=false;
         overlayError=false;checkDepth=true;
         verifyEye=false;startQuality=cfg.eyePercent;oldQuality=false;lastWidth=lastSceneFov=0;
@@ -587,11 +810,11 @@ struct App {
             flat={};flatMouse={};flatMouse.hwnd=static_cast<HWND>(rt->get_hwnd());
             flat.config.read((link.folder/L"settings.ini").wstring());
             if(flat.config.slot) slot=flat.config.slot-1;
-            nextPad=nextPulse=0;replyPending=false;
+            nextPad=nextPulse=0;replyPending=flatAsk=false;flatTaps={};flatAction={};
             oldHead=announced=false;
             lastMovement={};
             link.connect();
-            status("Partial VR    /    Checking single-player battle");
+            status("Partial VR    /    Checking single-player game");
             return;
         }
         scheduleLens();
@@ -607,7 +830,8 @@ struct App {
         MotionTiming::Lap lap{timing.current.mailbox};
         // A rebuilt partner needs no shared head position between two draws.
         cfg.freeEyes=xr && cfg.syncEyes && xr->renderer.sync.active;
-        if(xr) link.send(2,pose,cfg,action,xr->renderer.pointer,
+        // The campaign script has no use for battle cards. It gets the clicks.
+        if(xr) link.send(2,pose,cfg,cfg.campaign?mapClick:action,cfg.campaign?stepAside.tell(xr->renderer.pointer):xr->renderer.pointer,
                          probingGround?xr->renderer.frames[0].aspect:0.f,baseline,epoch);
         else link.send(2,pose,cfg,action);
         pipeline.publish(link.seq,{{source,rig.yaw,cfg.fov,cfg.initialFov},link.sent,action.serial});
@@ -631,6 +855,15 @@ struct App {
             auto ticket=pipeline.acknowledge(r.number,now);
             if(!ticket) return false;
             matched=ticket->view;
+            if(cfg.campaign) {
+                flatScene=r.flat;
+                if(r.hasHeight) {mapBase=r.height;mapFloor=r.floor;heightKnown=true;}
+                if(r.hasHud) mapHud=r.hud;
+                if(flipped) {
+                    r.base.z=-r.base.z;r.destination.z=-r.destination.z;r.observed.z=-r.observed.z;
+                    for(auto* e:{&r.current,&r.prior,&r.older,&r.oldest}) e->pos.z=-e->pos.z;
+                }
+            }
             if(r.base.dot(r.base)>.99f) battleBase=r.base;
             if(cfg.paired() && xr) {
                 paired.targets(r,battleBase,cfg.sign,sceneView.seq+1,cfg.eyeClock);
@@ -655,7 +888,34 @@ struct App {
             }
             barSurface=r.bar;armySurface=r.army;
             spells=r.spells;abilities=r.abilities;stats=r.info;radar=r.radar;spellTime=GetTickCount64();
-            if(xr && r.followId && r.followId==followRequest && (action.slot==-3 || following)) {
+            if(xr) {
+                hearUnit(r.unit);
+                // Taken with the mod's own key: follow, as if asked from here.
+                if(r.unit.on && !followRequest && !following && !unit.on && !cfg.campaign && action.serial==pipeline.actionDone) {
+                    preFollow=rig;action.adopt();followRequest=action.serial;unit.asked=unit.adopted=true;++link.drive.place;
+                    link.log("Unit control | taken over from the keyboard");
+                }
+            }
+            if(xr && r.followId && r.followId==followRequest && (action.slot<=-4 || unit.on)) {
+                const bool on=r.followState==2;
+                if(on!=unit.on || r.followState<0 || (!on && unit.asked)) {
+                    link.log("Unit control | action %d | status %d",r.followId,r.followState);
+                    const bool instead=r.followState==-3 || r.followState==-4;
+                    xr->renderer.overlay.show(on?"Unit control   /   Left stick walks   /   L grip + Menu to leave":
+                        r.followState==-3?"Unit control needs Derpy's Third-Person Battles   /   Unit camera":
+                        r.followState==-4?"Unit control needs memreader Plus   /   Unit camera":
+                        r.followState==-5?"Third-person mod is switched off in this battle":
+                        r.followState==-1?"Select a living unit first":"Camera restored");
+                    if(on) {
+                        unit.on=true;unit.asked=false;unit.helped=GetTickCount64();unit.hits=r.unit.hits;unit.hurts=r.unit.hurts;
+                    } else {
+                        rig=preFollow;letUnitGo();followRequest=0;
+                        // Without the mods the button still gives the unit camera.
+                        if(instead) {unit.noMods=unit.instead=true;followAsked=GetTickCount64()+400;}
+                    }
+                }
+                following=on;
+            } else if(xr && r.followId && r.followId==followRequest && (action.slot==-3 || following)) {
                 bool on=r.followState==1;
                 if(on!=following || r.followState<0) {
                     xr->renderer.overlay.show(on?"Unit camera   /   R stick height   /   L grip + Menu to return":
@@ -688,7 +948,10 @@ struct App {
         if(wrist.tip.x<0 || !wrist.magic) return;
         const auto now=GetTickCount64();
         const int slot=int(wrist.tip.button)+(wrist.abilities?SpellMap::most:0);
-        if(slot!=tipSlot) {tipSlot=slot;tipSince=now;}
+        // An icon keeps its place when it becomes unusable, but not its number.
+        if(!tipSlot || std::abs(wrist.tip.x-tipIcon.x)+std::abs(wrist.tip.y-tipIcon.y)>.002f) {
+            tipIcon=wrist.tip;tipSlot=slot;tipSince=now;
+        }
         tipLast=now;
         if(now-tipSince<110 || !keyboard || hand.held || hand.pending() || mouse.busy() || !mouse.focus()) return;
         if(!tipMoved) {
@@ -697,9 +960,50 @@ struct App {
             if(GetClientRect(hwnd,&area) && GetCursorPos(&pt) && ScreenToClient(hwnd,&pt))
                 tipReturn=Pointer::client(pt.x,pt.y,area.right,area.bottom,0);
         }
-        if(mouse.move(wrist.tip) && !tipMoved) {
+        // Leave a cursor that is already there completely at rest.
+        const bool there=tipMoved && std::abs(wrist.tip.x-tipPlace.x)+std::abs(wrist.tip.y-tipPlace.y)<.0008f && cursorNear(hwnd,wrist.tip);
+        if(there) return;
+        const bool sent=mouse.move(wrist.tip);
+        if(sent) {
+            tipPlace=wrist.tip;
+            tipKey=1+int(wrist.tip.x*4096)+4097*int(wrist.tip.y*4096);
+        }
+        if(sent && !tipMoved) {
             tipMoved=true;
             link.log("Wrist tooltip | slot %d | cursor %.3f %.3f",slot,wrist.tip.x,wrist.tip.y);
+        }
+    }
+    static bool cursorNear(HWND hwnd,Pointer at) {
+        POINT pt{};RECT area{};
+        return GetClientRect(hwnd,&area) && GetCursorPos(&pt) && ScreenToClient(hwnd,&pt) &&
+               std::abs(pt.x-at.x*area.right)<3 && std::abs(pt.y-at.y*area.bottom)<3;
+    }
+    // Show the tooltip above the wheel, and take the game's own one out of
+    // the view for as long as it can be on screen.
+    void showTip(ID3D11Texture2D* image,bool wheel) {
+        auto& r=xr->renderer;
+        const auto now=GetTickCount64();
+        const bool hovering=wheel && tipMoved;
+        const auto shownBefore=r.tips.shown>=0;
+        r.tips.update(hovering?tipKey:0,tooltip,now,[&](Renderer::TipKeeper::Picture& to,const UnitInfo& at) {return r.copyTip(to,image,at);});
+        r.overlay.tip=r.tips.rect();
+        if(hovering) {
+            tipGoneAt=now;
+            auto place=tipPlaces.find(tipKey);
+            if(tooltip.valid()) {
+                if(tipPlaces.size()>200) tipPlaces.clear();
+                r.tipAway=tipPlaces[tipKey]=tooltip;
+            } else if(place!=tipPlaces.end()) r.tipAway=place->second;
+        } else if(now-tipGoneAt>350) r.tipAway={};
+        // Evidence for the log: how often the game itself drops the tooltip.
+        if(hovering && tipWas!=tooltip.valid()) {
+            tipWas=tooltip.valid();
+            if(!tipWas) ++tipDrops;
+        }
+        if(shownBefore && r.tips.shown<0) ++tipHides;
+        if(!hovering && tipDrops && now-tipGoneAt>350) {
+            link.log("Wrist tooltip | dropped by the game %d times | gone from the wrist %d times",tipDrops,tipHides);
+            tipDrops=tipHides=0;tipWas=false;
         }
     }
     void leaveTip(bool open,bool pointing) {
@@ -742,6 +1046,7 @@ struct App {
         }
         const Pose raw=centre(xr->views);
         Pose mid=raw;
+        xr->wrist.fighting=unit.on && !gameMenu;
         auto& renderer=xr->renderer;
         if(!anchored) {
             // VDXR can report a placeholder origin for its first few views.
@@ -761,11 +1066,13 @@ struct App {
             MotionTiming::Lap lap{timing.current.input};
             return wrist.poll(xr->session,xr->space,xr->state.predictedDisplayTime,mid.pos,
                                 xr->focused && !overlayError,cfg.controls,mid.axes.forward,
-                                cfg.overview||gameMenu?SpellMap{}:spells,cfg.overview||gameMenu?Radar{}:radar,
-                                cfg.overview||gameMenu?SpellMap{}:abilities,stats);
+                                cfg.overview||gameMenu||unit.on?SpellMap{}:spells,cfg.overview||gameMenu||unit.on?Radar{}:radar,
+                                cfg.overview||gameMenu||unit.on?SpellMap{}:abilities,stats);
         }();
+        // The Space bar must not stay down: it is a key of the mod.
+        if(unit.on || unit.asked) wrist.menuHeld=wrist.menuStays=false;
         // No rings over a menu, the full HUD or the unit camera.
-        if(cfg.overview || gameMenu || followRequest) for(auto& p:wrist.portals) p.fade=0;
+        if(cfg.campaign || cfg.overview || gameMenu || followRequest) for(auto& p:wrist.portals) p.fade=0;
         if(command==Command::ToggleVR) {
             xr->end(false,cfg);
             stop("VR off via left grip + stick");
@@ -805,7 +1112,13 @@ struct App {
             rig.reset(mid);
             headset={};
             anchored=true;
-            if(recenter) {
+            if(recenter && (unit.on || unit.asked)) {
+                // Keep the unit. Its camera and the way back both start from here.
+                ++link.drive.place;
+                preFollow.origin=rig.origin;preFollow.basis=rig.basis;
+                cfg.overview=false;haveFrozen=false;resetClicks();hudMode={};
+                renderer.overlay.show("View centred");
+            } else if(recenter) {
                 following=false;followRequest=0;
                 cfg.overview=false;haveFrozen=false;action.set();resetClicks();hudMode={};
                 renderer.overlay.show("View centred");
@@ -830,20 +1143,29 @@ struct App {
         bool insert=key(VK_INSERT) || tapKey==VK_INSERT;
         // Left grip + Menu. Keep trying briefly while the HUD or a click finishes.
         if(wrist.followTap) {followAsked=GetTickCount64();link.log("Left grip + Menu | unit camera");}
-        const bool asked=followAsked && GetTickCount64()-followAsked<500;
+        const bool asked=followAsked && followAsked<=GetTickCount64() && GetTickCount64()-followAsked<500;
         if(tapKey==VK_INSERT) tapKey=0;
-        if(((insert && !oldInsert) || asked) && xr->focused && keyboard && !cfg.overview && !cfg.tactical &&
+        if(cfg.campaign && ((insert && !oldInsert) || asked)) {
+            renderer.overlay.show("Unit camera   /   In battles only");followAsked=0;
+        } else if(((insert && !oldInsert) || asked) && xr->focused && keyboard && !cfg.overview && !cfg.tactical &&
            !wrist.open && !recenter && !mouse.busy() && !hand.held && !hand.pending() &&
            (!followRequest || following) && action.serial==pipeline.actionDone) {
+            const bool wants=!insert && cfg.controls.playUnit && !following && !unit.instead && !unit.noMods;
             if(following) rig=preFollow;
             else preFollow=rig;
-            action.shoulder();followRequest=action.serial;followAsked=0;
+            if(unit.on || wants) {
+                action.control();
+                unit.leaving=unit.on;unit.asked=!unit.on;
+                ++link.drive.place;
+            } else action.shoulder();
+            unit.instead=false;
+            followRequest=action.serial;followAsked=0;
             rig.wheelPending=0;resetClicks();
         }
         oldInsert=insert;
         // Use life-size head translation and eye spacing close to a unit.
         // The exit packet must already be back at the player's map scale.
-        auto cameraScale=[&] {return followRequest && (!following || pipeline.actionDone==followRequest)?1:cfg.scale;};
+        auto cameraScale=[&] {return unit.on || unit.asked?(unit.leaving?cfg.scale:1):followRequest && (!following || pipeline.actionDone==followRequest)?1:cfg.scale;};
         // The game's exit menu. The Menu button closes it again.
         if(command==Command::GameMenu) wrist.open=wrist.visible=false;
         const bool leaveMenu=wrist.menuTap && gameMenu;
@@ -853,18 +1175,22 @@ struct App {
         if(leaveMenu) wrist.menuHeld=false;
         const bool space=wrist.menuHeld && xr->focused && !gameMenu && !cfg.overview && (keyboard || mouse.spaceDown);
         if(space!=mouse.spaceDown && mouse.space(space)) link.log("Menu button | Space %d",int(space));
-        if(wrist.menuStays && !menuStayed && mouse.spaceDown) renderer.overlay.show("Ranges shown   /   Menu button to hide");
+        if(!cfg.campaign && wrist.menuStays && !menuStayed && mouse.spaceDown) renderer.overlay.show("Ranges shown   /   Menu button to hide");
         menuStayed=wrist.menuStays && wrist.menuHeld;
-        if(mouse.focus() && !mouse.kDown && !gameMenu && followHud.wants(following,uiShown,GetTickCount64()) && keyboard) {
+        if(mouse.focus() && !mouse.kDown && !gameMenu && followHud.wants(following && !unit.on,uiShown,GetTickCount64()) && keyboard) {
             const bool sent=mouse.cinema(true);
             if(sent) followHud.pressed(following,GetTickCount64());
             link.log("Unit camera %s | K sent %d | try %d",following?"hides the HUD":"restores the HUD",int(sent),followHud.tries);
         }
-        if((!followRequest || (following && wrist.cinemaTap)) && (wrist.mapTap || wrist.cinemaTap) && xr->focused && keyboard && !wrist.open && !overlayError &&
+        if((!followRequest || (following && !unit.on && wrist.cinemaTap)) && (wrist.mapTap || wrist.cinemaTap) && xr->focused && keyboard && !wrist.open && !overlayError &&
            !wrist.select && !wrist.order && !hand.held && !hand.pending() && !mouse.busy() &&
            !key(VK_SHIFT) && wrist.leftPull<.15f && wrist.tracked[1]) {
             if(wrist.mapTap) {
-                if(mouse.mapKey(true)) {
+                // On the campaign map the script notices the game's own map.
+                if(cfg.campaign) {
+                    link.log("Left grip + right stick | Tab map %d",int(mouse.mapKey(true)));
+                    resetClicks();wrist.resetSticks();
+                } else if(mouse.mapKey(true)) {
                     inMap=!inMap;
                     mapReturn=inMap?0:GetTickCount64()+350;
                     renderer.overlay.show(inMap?"Tactical map    /    L grip + R stick to return":"Returning to battle");
@@ -877,7 +1203,7 @@ struct App {
             }
         }
         bool wasTactical=cfg.tactical;
-        cfg.tactical=inMap || GetTickCount64()<mapReturn;
+        cfg.tactical=inMap || flatScene || GetTickCount64()<mapReturn;
         if(wasTactical!=cfg.tactical) {
             rig.wheelPending=0;
             wrist.resetSticks();wrist.travel=wrist.rotateStick={};
@@ -897,6 +1223,17 @@ struct App {
                      command==Command::Overview?"wrist":overview?"F10":cfg.tactical?"Tab":wrist.hudHold?"R stick":"hold");
         }
         bool timeout=cfg.paired() && cfg.pairFallback && !changeDepth && paired.expired(GetTickCount64());
+        if(cfg.campaign && cfg.paired()) {
+            sceneView.searching=true;
+            if(paired.mirrored>=12) {
+                flipped=!flipped;cfg.sign=flipped?-1:1;battleBase.z=-battleBase.z;
+                link.log("Campaign map | mirrored axis %d",int(flipped));
+                resetPair();
+            } else if(!paired.pairs && paired.started && GetTickCount64()-paired.started>6000 && !changeDepth) {
+                // One camera with depth needs no matching at all.
+                logCampaign();timeout=true;
+            } else if(paired.pairs>=90 && !mapNoted) {mapNoted=true;logCampaign();}
+        }
         if(changeDepth || timeout) {
             if(paired.issued) logPairs();
             cfg.stereo=timeout?1:switchPair?(cfg.stereo==3?1:3):
@@ -928,6 +1265,11 @@ struct App {
         lastMovement=now;
         last=GetTickCount64();
         mid=headMotion(headset,cfg,xr->views,xr->state.predictedDisplayTime,xr->focused);
+        if(cfg.campaign && !cfg.overview) {
+            mid.axes=campaignLook(mid.axes,heightKnown?mapHeight(mid):12.f);
+            // The camera flies faster from higher up, like the game's own.
+            if(heightKnown) step=dt*std::clamp(mapHeight(mid)*1.1f,5.f,95.f);
+        }
         int16_t wheel=0;
         uint32_t mx=0,my=0;
         owner->get_mouse_cursor_position(&mx,&my,&wheel);
@@ -939,7 +1281,18 @@ struct App {
             float alpha=1-std::exp(-dt*13.f);
             cfg.terrain=1/((1-alpha)/cfg.terrain+alpha/terrainGoal);
         }
+        renderer.noHud=!cfg.campaign && !gameMenu && (unit.on || uiShown==0);
         auto syncHud=[&] {
+            if(renderer.noHud) {renderer.currentHud={};return;}
+            if(cfg.campaign) {
+                renderer.currentHud=mapHud;renderer.barFade=1;panels={};
+                if(moveHud) panels=renderer.currentHud.arrange(cfg.controls.hud);
+                for(int i=0;i<panelCount;++i) {
+                    // The whole interface is smaller here. Keep strips easy to hit.
+                    panels[i].resizeStrip(125);panels[i].hanging=i>=4;panels[i].fixed=false;
+                }
+                return;
+            }
             if(gameMenu) {
                 // Lay the whole menu flat and leave out the moved panels.
                 renderer.currentHud={};renderer.currentHud.boxes[7]={0,0,1,1};
@@ -955,8 +1308,8 @@ struct App {
         };
         syncHud();
         Hand::Mode pointerMode=Hand::Inactive;
-        Pointer target;
-        if(!followRequest && xr->focused && !wrist.open && cfg.controls.touch && pointerKeys && command==Command::None &&
+        Pointer target,onFlat;
+        if((!followRequest || (unit.on && gameMenu)) && xr->focused && !wrist.open && cfg.controls.touch && pointerKeys && command==Command::None &&
            !overlayError && !recenter && !overview && !changeDepth && pipeline.stalled(GetTickCount64())<250) {
             if(wrist.magic && !cfg.overview) {
                 if(keyboard && wrist.cast && wrist.crop.token && wrist.cast<=wrist.crop.count && !mouse.busy() && mouse.focus()) {
@@ -975,22 +1328,36 @@ struct App {
         }
         if(!wrist.magic || wrist.tip.x<0) leaveTip(wrist.magic,pointerMode==Hand::Battle);
         const bool touch=cfg.controls.touch && xr->wrist.ready;
-        const bool edit=!followRequest && moveHud && !cfg.tactical && !gameMenu && !wrist.visible && !wrist.open && xr->focused &&
+        const bool edit=(!cfg.campaign || renderer.hudMoved) && !followRequest && moveHud && !cfg.tactical && !gameMenu && !wrist.visible && !wrist.open && xr->focused &&
                         !recenter && pipeline.stalled(GetTickCount64())<250;
         renderer.tools=edit?panels:HudRects{};
         // Leave one compact lock when editing is closed. If the cards are
         // hidden, show it on the first other visible panel.
         if(cfg.controls.locked) {
-            bool lockShown=false;
+            // On a bare campaign map there is nothing to move, so no lock either.
+            bool lockShown=cfg.campaign && !mapHud.somethingOpen();
             for(auto& panel:renderer.tools) {
                 if(lockShown) panel={};
                 else if(panel.valid()) lockShown=true;
             }
         }
         // Resolve newly visible editor handles in the same plane as the HUD.
-        if(pointerMode==Hand::Battle)
-            target=pointAt(renderer.frames[0],xr->views,cfg,rig.yaw,wrist.rayStart,wrist.ray,&renderer);
-        Pointer editPoint=target;
+        onGround=false;aim=Aim::None;scenery={};
+        if(pointerMode==Hand::Battle) {
+            if(cfg.campaign && !cfg.overview) target=pointAtMap(mid,onFlat);
+            else target=pointAt(renderer.frames[0],xr->views,cfg,rig.yaw,wrist.rayStart,wrist.ray,&renderer,&onFlat);
+        }
+        if(cfg.campaign) {
+            const bool was=stepAside.on;
+            stepAside.update(aim,scenery,onFlat,renderer.currentHud,renderer.paint.map,hand.held!=0,GetTickCount64());
+            if(was!=stepAside.on && stepAside.on && ++asides<=20)
+                link.log("Panel in the way | place %.3f %.3f",stepAside.at.x,stepAside.at.y);
+        }
+        // The game scrolls the map while the cursor rests on the very edge.
+        if(cfg.campaign && target.x>=0) {
+            target.x=std::clamp(target.x,.003f,.997f);target.y=std::clamp(target.y,.005f,.995f);
+        }
+        Pointer editPoint=cfg.campaign && pointerMode==Hand::Battle?onFlat:target;
         bool press=wrist.select,saveBar=false;
         bool allowed=edit && keyboard && !key(VK_SHIFT) && !hand.held && !hand.pending() &&
                      !wrist.order && wrist.leftPull<.15f && !queue.requested;
@@ -1012,7 +1379,7 @@ struct App {
         // Unit group numbers above the cards. Click to select a group, or
         // hold X and click to make one from the selected units.
         renderer.groups={};
-        if(!followRequest && !cfg.tactical && !gameMenu && !wrist.visible && !wrist.open && xr->focused && !recenter &&
+        if(!cfg.campaign && !followRequest && !cfg.tactical && !gameMenu && !wrist.visible && !wrist.open && xr->focused && !recenter &&
            panels[0].valid() && pipeline.stalled(GetTickCount64())<250)
             renderer.groups.place(panels[0],renderer.tools[0].valid(),cfg.controls.locked);
         {
@@ -1039,14 +1406,15 @@ struct App {
         if(saveBar) {
             bool saved=cfg.controls.save((link.folder/L"controllers.ini").wstring());
             const auto& pos=cfg.controls.hud[drag.panel];
+            const char* name=cfg.campaign?mapPanelNames[drag.panel]:panelNames[drag.panel];
             if(!saved) renderer.overlay.show("HUD changes for this session only");
-            else if(drag.tool==2 && fixedPanel(drag.panel)) renderer.overlay.show("%s    /    Moved    /    Saved",panelNames[drag.panel]);
+            else if(drag.tool==2 && (cfg.campaign || fixedPanel(drag.panel))) renderer.overlay.show("%s    /    Moved    /    Saved",name);
             else if(drag.tool==1) renderer.overlay.show(cfg.controls.locked?"HUD locked":"HUD unlocked    /    Drag or resize");
-            else renderer.overlay.show("%s    /    %d%%    /    Saved",panelNames[drag.panel],pos.scale);
-            link.log("HUD edit %s | offset %d %d | size %d | locked %d | saved %d",panelNames[drag.panel],
+            else renderer.overlay.show("%s    /    %d%%    /    Saved",name,pos.scale);
+            link.log("HUD edit %s | offset %d %d | size %d | locked %d | saved %d",name,
                      pos.x,pos.y,pos.scale,int(cfg.controls.locked),int(saved));
         }
-        probingGround=pointerMode==Hand::Battle && target.x>=0 && !cfg.overview && cfg.controls.laser.range==3;
+        probingGround=pointerMode==Hand::Battle && target.x>=0 && !cfg.overview && cfg.controls.laser.range==3 && !cfg.campaign;
         if(!probingGround) terrainGoal=20;
         bool wasFailed=hand.failed;
         int before=hand.held;
@@ -1066,6 +1434,8 @@ struct App {
             link.log("Touch press trigger %.2f grip %.2f A %d B %d | left trigger %.2f ring %d | focus %d | mode %d | aim %d | target %.3f %.3f | armed %d | button %d | %s",
                      wrist.rightPull,wrist.rightHold,int(wrist.aDown),int(wrist.bDown),wrist.leftPull,queue.indicator(),int(mouse.focus()),int(pointerMode),int(wrist.aimValid),
                      target.x,target.y,int(hand.armed),hand.held,mouse.issue);
+        if(cfg.campaign && ((wrist.select&&!oldTrigger) || (wrist.order&&!oldGrip))) logAim();
+        if(cfg.campaign) noteClick(before,hand.held,target,aim,GetTickCount64());
         oldTrigger=wrist.select;oldGrip=wrist.order;
         if(hand.failed && !wasFailed) {
             link.log("Controller mouse event unavailable | %s",mouse.issue);
@@ -1084,8 +1454,8 @@ struct App {
                 renderer.pointer=Pointer::client(int(mx),int(my),area.right,area.bottom,
                     key(VK_RBUTTON)?2:(key(VK_LBUTTON)?1:0));
             }
-            if(followRequest) renderer.pointer={};
-            if(followRequest || !xr->focused || !keyboard || key(VK_SHIFT) || renderer.pointer.x<0 || recenter ||
+            if(followRequest && !(unit.on && gameMenu)) renderer.pointer={};
+            if(cfg.campaign || followRequest || !xr->focused || !keyboard || key(VK_SHIFT) || renderer.pointer.x<0 || recenter ||
                wrist.visible || wrist.open || wasMagic || wasMap || capturedBar || cfg.tactical ||
                queue.requested || wrist.order || hand.failed || hand.pending() || before==2 || hand.held==2 ||
                (directTouch && (wrist.rightPull<0 || wrist.leftPull>.34f || wrist.cinemaTap || wrist.mapTap))) {
@@ -1111,6 +1481,13 @@ struct App {
         } else {renderer.pointer={};resetClicks();}
         auto roll=int(std::abs(rollAngle(head(xr->views[0].pose.orientation)))*57.29578f+.5f);
         rollMax=std::max(rollMax,roll);
+        driveUnit(wrist,mid,xr->focused && !wrist.open && !gameMenu && !overlayError && !cfg.overview,xr->state.predictedDisplayTime);
+        if(unit.on) {
+            // Up and down on the right stick is the distance to the man, and
+            // with X held it chooses an ability. The rest of it turns.
+            wrist.travel={};wrist.rotateStick.y=0;
+            if(wrist.xDown || std::abs(wrist.stickPos[1].y)>std::abs(wrist.stickPos[1].x)*1.2f) wrist.rotateStick.x=0;
+        }
         if(!cfg.tactical && xr->focused && !key(VK_MENU) && !key(VK_CONTROL)) {
             const auto& pivot=cfg.overview?frozen:mid;
             float rotation=std::clamp(float(key('E')-key('Q'))+wrist.rotateStick.x,-1.f,1.f);
@@ -1131,7 +1508,7 @@ struct App {
                          int(wrist.modifier),int(wrist.stickReady[0]),int(wrist.stickReady[1]),rig.offset.y);
             }
             V planar=r*axis(key('D')-key('A'),wrist.travel.x)+f*axis(key('W')-key('S'),wrist.travel.y);
-            if(followRequest && lift) {
+            if(followRequest && !unit.on && !unit.asked && lift) {
                 // Raise or lower the shoulder camera while it stays locked
                 // to the unit. The script keeps it above the ground.
                 float height=rig.offset.y-preFollow.offset.y+lift*std::abs(lift)*dt*3.2f;
@@ -1139,7 +1516,14 @@ struct App {
             }
             if(!followRequest) {
                 rig.offset=rig.offset+(planar*wrist.travelSpeed()+V{0,lift,0})*step;
-                rig.scroll(wheel,cfg.wheel,dt,lift);
+                rig.scroll(wheel,cfg.campaign?(cfg.wheel<0?-1:1):cfg.wheel,dt,lift);
+            }
+            if(cfg.campaign && heightKnown) {
+                // Never sink below the lowest height that the game allows
+                // here, nor climb into the parchment map.
+                const float h=mapBase+rig.command(mid,cfg.scale).pos.y,low=mapFloor+.1f,high=120;
+                if(h<low) {rig.offset.y+=low-h;rig.wheelPending=0;}
+                else if(h>high) {rig.offset.y-=h-high;rig.wheelPending=0;}
             }
             if(wheel) link.log("Wheel %d | target height offset %.2f m",wheel,rig.offset.y+rig.wheelPending);
         }
@@ -1212,6 +1596,7 @@ struct App {
                     MotionTiming::Lap lap{timing.current.images};
                     auto* depth=cfg.syncEyes && !renderer.sync.failed?depthView(owner,source.aspect):nullptr;
                     if(!paired.update(renderer,sceneView,image,cfg,battleBase,last,depth)) ++held;
+                    if(cfg.campaign && paired.spot.rig) link.drawn=paired.spot;
                 }
                 // Poor results in a row mean that this depth buffer does not
                 // match the scene. A close camera or a menu can cause the same
@@ -1303,11 +1688,39 @@ struct App {
                     cfg.controls.laser.code(),cfg.reach(),cfg.controls.model,int(wrist.oriented[0]),int(wrist.oriented[1]),int(cfg.controls.dwell));
             }
             wrist.orderRing=pointerKeys && mouse.controlled()?3:pointerKeys && mouse.altDown()?2:queue.indicator();
-            renderer.scene.build(wrist,cfg.controls,{xr->lastCentre,raw.axes},!followRequest && pointerMode==Hand::Battle &&
-                                 target.x>=0 && !hand.failed,cfg.reach(),dt);
+            auto& fighter=renderer.scene.fighter;
+            fighter={};
+            Controls hands=cfg.controls;
+            V aimed{};bool aims=false;
+            if(unit.on && !gameMenu && !wrist.open) {
+                const auto& u=unit.state;
+                fighter.on=true;fighter.sword=unit.sword() && cfg.controls.swordArm;
+                fighter.block=u.has(UnitState::Blocking);
+                fighter.heavy=unit.arm.charged;
+                fighter.health=u.health*.01f;fighter.stamina=u.stamina*.01f;fighter.ammo=u.ammo*.01f;
+                // A hand holds a sword better than a controller does.
+                if(hands.model==Controls::Quest) hands.model=Controls::Bones;
+                aims=!unit.sword() && wrist.aimValid;
+                fighter.beam=aims;
+                if(aims && u.reach>0) aimed=wrist.rayStart+wrist.ray*u.reach;
+            }
+            renderer.scene.build(wrist,hands,{xr->lastCentre,raw.axes},(aims && unit.state.reach>0) || ((!followRequest || (unit.on && gameMenu)) &&
+                                 pointerMode==Hand::Battle && target.x>=0 && aim!=Aim::Hidden && !hand.failed),cfg.reach(),dt,
+                                 aims && unit.state.reach>0?&aimed:onGround && (aim==Aim::Scene || aim==Aim::Hidden)?&ground.point:nullptr,
+                                 !aims && aim==Aim::Hidden);
+            auto& icon=renderer.mapCursor;
+            unsigned oldChanges=icon.changes;
+            icon.update(renderer.device.Get(),hwnd,cfg.campaign && xr->focused &&
+                        !wrist.open && !wrist.visible && !wrist.mapVisible && !capturedBar &&
+                        renderer.pointer.x>=0 && aim!=Aim::Hidden);
+            if(icon.active && renderer.scene.beam)
+                renderer.scene.placeIcon({xr->lastCentre,raw.axes},icon.hotX,icon.hotY);
+            if(cfg.campaign && (submits%600==0 || (oldChanges!=icon.changes && icon.changes<=40)))
+                link.log("Campaign cursor | shown %d | %s | picture %u, %d px | on the laser %d | aim %d",int(icon.active),icon.state,
+                         icon.changes,icon.size,int(renderer.scene.iconMarker),int(aim));
             // Refresh the wheel's own picture until a tooltip can cover it.
             if(wrist.magic && wrist.crop.valid() && !tipMoved && !tooltip.valid() && GetTickCount64()-tipLast>450) renderer.keepWheel(source,wrist.crop);
-            renderer.overlay.tip=wrist.magic && tipMoved && GetTickCount64()-tipSince>60?tooltip:UnitInfo{};
+            showTip(image,wrist.magic && wrist.visible);
             if(!renderer.modelsEnabled && submits%600==0) link.log("Hand geometry unavailable");
             if(!overlayError && !renderer.overlay.update(renderer.device.Get(),renderer.immediate.Get(),wrist,
                     {xr->lastCentre,tilt(raw.axes,stereoRoll(xr->views))},cfg,xr->eyes[0].region(cfg.eyePercent).extent,depth)) {
@@ -1371,7 +1784,7 @@ struct App {
         if(cfg.lateView && matrix && sceneView.active && xr->focused && !recenter &&
            action.serial==pipeline.actionDone && !cfg.overview && !cfg.tactical) {
             late.aim=battlefield(battleBase,rig.local(mid.axes.forward),cfg.sign).unit();
-            late.slope=std::tan(cfg.fov*.00872664626f);
+            late.slope=halfTan(cfg.fov);
         }
     }
     StickAxes desktopAxes(ULONGLONG now) {
@@ -1408,7 +1821,7 @@ struct App {
             xr->init(reinterpret_cast<ID3D11Device*>(owner->get_device()->get_native()),100,true,d.Width,d.Height);
             start=GetTickCount64();
             // Bringing up the runtime can take longer than the desktop heartbeat.
-            heartbeat=5;link.send(heartbeat);replyPending=true;nextPulse=start+180;
+            heartbeat=5;link.send(heartbeat,{},{},flatAction);replyPending=true;nextPulse=start+180;
             link.log("Flat screen | OpenXR Touch | one %ux%u surface",d.Width,d.Height);
         }
         if(!xr->poll()) {
@@ -1450,6 +1863,7 @@ struct App {
         float elapsed=std::chrono::duration<float>(stamp-lastMovement).count();
         lastMovement=stamp;
         Pointer hit=w.aimValid?board.hit(w.rayStart,w.ray):Pointer{};
+        const int tapBefore=flat.hand.held;
         if(!xr->focused || !canDrive || elapsed>.25f || (!w.sticksReady && !w.aimValid)) {
             flat.release(flatMouse);
             if(elapsed>.25f) w.resetSticks();
@@ -1469,7 +1883,8 @@ struct App {
             }
         }
         Pointer cursor=hit.x>=0?hit:flatMouse.cursor();
-        cursor.button=float(flat.hand.held);
+        watchTaps(tapBefore,cursor);
+        cursor.button=float(flat.hand.held+10*flat.mod.indicator());
         xr->endScreen(image.Get(),cursor);++submits;
     }
     void partialFrame(bool reset,reshade::api::resource_view rtv) {
@@ -1493,9 +1908,10 @@ struct App {
                 return;
             }
         }
-        if(!replyPending && now>=nextPulse && (!screenMode || xr)) {
+        if(!replyPending && (now>=nextPulse || flatAsk) && (!screenMode || xr)) {
             heartbeat=screenMode?5:scrollMode && !scroll.input.source?4:3;
-            link.send(heartbeat);replyPending=true;nextPulse=now+180;
+            flatAsk=false;
+            link.send(heartbeat,{},{},flatAction);replyPending=true;nextPulse=now+180;
         }
         if(screenMode) {screenFrame(rtv,reset,true);return;}
         XINPUT_STATE input{};
@@ -1567,7 +1983,9 @@ struct App {
             }
             return;
         }
+        const int tapBefore=flat.hand.held;
         flat.tick(flatMouse,p,cfg.controls,std::clamp(elapsed,0.f,.05f),head);
+        watchTaps(tapBefore,flatMouse.cursor());
         if(flat.armed && !announced) {
             announced=true;
             link.log("Partial VR active | XInput slot %d | layout %d",slot+1,cfg.controls.code());
@@ -1631,7 +2049,7 @@ struct App {
                 drawNotice(rt,rtv);return;
             }
             if(active && banner.ui.until) drawNotice(rt,rtv);
-            if(active && reset) link.log("Recenter requires an active VR session. Press Ctrl+Space in battle first.");
+            if(active && reset) link.log("Recenter requires an active VR session. Press Ctrl+Space in a battle or campaign first.");
             if(active && (test||toggle)) {autoTries=0;launch(rt,test?Mode::Probe:Mode::VR);}
             else if(active && battleReady()) launch(rt,Mode::VR);
             return;
@@ -1649,20 +2067,23 @@ struct App {
                     connected=true;
                     start=GetTickCount64();
                     status(scrollMode?"Scroll WASD    /    Preparing desktop input":"Partial VR    /    Release buttons and sticks");
-                } else if(GetTickCount64()-link.sent>3500) stop("Partial VR off    /    Start in a single-player battle");
+                } else if(GetTickCount64()-link.sent>3500) stop("Partial VR off    /    Start in a battle or campaign");
             } else partialFrame(reset,rtv);
             if(active) drawNotice(rt,rtv);
             return;
         }
         if(toggle||test||!active) {stop(active?"Stopped":"Game lost focus");return;}
         if(!connected) {
-            if(link.receive().status!=1) {
+            const auto answer=link.receive();
+            const bool campaign=answer.campaign;
+            if(answer.status!=1) {
                 if(GetTickCount64()-link.sent>3500)
-                    throw std::runtime_error("No battle script reply. Check lua_mod_log.txt for WH3VR and start a single-player battle after restarting the game");
+                    throw std::runtime_error("No reply from the game script. Check lua_mod_log.txt for WH3VR and start a single-player battle or campaign after restarting the game");
                 return;
             }
             connected=true;
-            link.log("Battle script connected in %llu ms",GetTickCount64()-link.sent);
+            link.log("%s script connected in %llu ms",campaign?"Campaign":"Battle",GetTickCount64()-link.sent);
+            if(campaign) enterCampaign();
             start=last=GetTickCount64();
             if(mode==Mode::VR) {
                 xr=std::make_unique<Session>();
@@ -1732,7 +2153,7 @@ static void destroy(Runtime* rt) {
 }
 }
 extern "C" __declspec(dllexport) const char* NAME="WH3VR - Gaze of the Gods";
-extern "C" __declspec(dllexport) const char* DESCRIPTION="Experimental Warhammer III battle camera and stereo OpenXR output";
+extern "C" __declspec(dllexport) const char* DESCRIPTION="Experimental Warhammer III battle and campaign camera with stereo OpenXR output";
 extern "C" __declspec(dllexport) bool AddonInit(HMODULE mod, HMODULE host) {
     wchar_t exe[32768]{};
     if(!GetModuleFileNameW(nullptr,exe,32768)) return false;
@@ -1740,7 +2161,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE mod, HMODULE host) {
     if(_wcsicmp(game.filename().c_str(),L"Warhammer3.exe")) return false;
     if(!reshade::register_addon(mod,host)) return false;
     bvr::app.link.folder=game.parent_path()/L"BattlefieldVR";
-    bvr::app.link.log("WH3VR - Gaze of the Gods 0.42.0-alpha loaded. Ctrl+Alt+F flat Touch. Ctrl+Alt+M scroll WASD. Ctrl+Alt+V Partial VR. Ctrl+Space or left grip + stick for VR. Ctrl+Alt+ F5 motion, F6 depth, F7 test, F8 VR, F9 centre, F10 overview");
+    bvr::app.link.log("WH3VR - Gaze of the Gods 0.47.1-alpha loaded. Ctrl+Alt+F flat Touch. Ctrl+Alt+M scroll WASD. Ctrl+Alt+V Partial VR. Ctrl+Space or left grip + stick for VR. Ctrl+Alt+ F5 motion, F6 depth, F7 test, F8 VR, F9 centre, F10 overview");
     reshade::register_event<reshade::addon_event::reshade_begin_effects>(bvr::capture);
     reshade::register_event<reshade::addon_event::draw_indexed>(bvr::inspectDraw);
     reshade::register_event<reshade::addon_event::draw>(bvr::inspectPlainDraw);

@@ -1,6 +1,6 @@
 # WH3VR - Gaze of the Gods feature ideas
 
-The 0.42.0 alpha keeps the Lua battle cameras for Paired, rebuilds the undrawn eye on every game frame and measures complete pairs submitted to OpenXR over five seconds. Check panel edges during turns and compare performance with the native desktop. Draw rotation starts off after reports of artifacts. Check the saved layout, targeting and return to desktop before release.
+The 0.47.1 alpha keeps the Lua battle cameras for Paired, rebuilds the undrawn eye on every game frame and measures complete pairs submitted to OpenXR over five seconds. Check panel edges during turns and compare performance with the native desktop. Draw rotation starts off after reports of artifacts. Check the saved layout, targeting and return to desktop before release.
 
 | Idea | First playable test |
 | --- | --- |
@@ -10,6 +10,7 @@ The 0.42.0 alpha keeps the Lua battle cameras for Paired, rebuilds the undrawn e
 | Spell placement preview | Aim a targeting circle at the ground, turn a directional template with the stick and require a separate confirmation. Show invalid targets before committing. |
 | Formation planning | Draw a deployment line across terrain, preview width and facing, then confirm. Cancel without changing the current order. |
 | Commander bookmarks | Save views over the centre and flanks and jump between them with a short fade. Return to the previous camera position in one action. |
+| Unit control, next steps | Command mode and artillery aiming in VR, a weapon in the hand that matches the unit, blows that land where the blade passes, an optional snap turn and a darker edge of the view while walking. |
 | Spectator follow | Add adjustable distance and height to Insert follow. Break away immediately with manual camera input. |
 | Independent eye rendering | Investigate whether the renderer can produce two viewpoints from the same simulation step. Use overlapping wings, particles and HUD text to compare stereo quality and measure frame time before enabling it for players. |
 
@@ -17,7 +18,7 @@ The 0.42.0 alpha keeps the Lua battle cameras for Paired, rebuilds the undrawn e
 
 Compare card selection with the mouse and Touch. Confirm the order position and drag direction in deployment. Check spell targets on different HUD scales. Keep controller work independent of the two-eye rendering investigation.
 
-## Playtest checklist for 0.42.0
+## Playtest checklist for 0.47.1
 
 - [ ] Compare both eyes every frame with alternating eyes in a busy battle (Ctrl + Alt + S). Record Stereo delivery, Both eyes and Setup detail.
 - [ ] Check banners, smoke, spells and flying units for shimmer during slow head movement.

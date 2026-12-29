@@ -2,9 +2,43 @@
 #include "render.h"
 
 namespace bvr {
-// Project a controller ray onto the centre view at the selected range. Match the
-// camera crop in PS before eye-specific disparity, including the F10 panel.
-inline Pointer pointAt(const Frame& frame,const XrView* eyes,Settings cfg,float yaw,V start,V direction,const Renderer* hud=nullptr) {
+// How a direction in the room lies in a frozen game picture. Matches the camera
+// crop in PS before eye-specific disparity. Linear, so it also takes a whole
+// line: x and y have to be divided by z, which is the depth into the picture.
+struct PictureLens {
+    Basis physical,source,basis;
+    float zoom=1,lens=1,vertical=1,aspect=1,lift=0;
+    PictureLens(const Frame& frame,const XrView* eyes,Settings& cfg,float yaw) {
+        const Pose viewer=centre(eyes);
+        physical=tilt(viewer.axes,stereoRoll(eyes));
+        frame.lens(cfg);
+        aspect=frame.aspect;
+        source=yawBasis(frame.axes,cfg.reproject?frame.yaw-yaw:0.f);
+        basis=cfg.correction.orient(tilt(viewer.axes,stereoRoll(eyes)*.01f*cfg.roll));
+        vertical=calibration(cfg)*(cfg.vertical?1.f:1.f/frame.aspect);
+        zoom=cfg.viewPercent*.01f;
+        lens=halfTan(cfg.fov)/calibration(cfg);
+        lift=cfg.hudLift*.02f;
+    }
+    // x and y are tangents in the headset, already with zoom and side fit.
+    V turn(float x,float y,float z) const {
+        const auto p=source.local(basis.forward*z+(basis.right*x+basis.up*y)*lens);
+        return {p.x/(vertical*lens*aspect),p.y/(vertical*lens)-lift*p.z,p.z};
+    }
+    V line(V room) const {
+        const V q=physical.local(room);
+        return turn(q.x*zoom,q.y*zoom,q.z);
+    }
+};
+// What a pointer rests on.
+enum class Aim {None,Panel,Scene,Hidden};
+// Project a controller ray onto the centre view at the selected range, or at
+// ground if the place where it meets the map is known.
+inline Pointer pointAt(const Frame& frame,const XrView* eyes,Settings cfg,float yaw,V start,V direction,const Renderer* hud=nullptr,Pointer* onFlat=nullptr,
+                       const V* ground=nullptr,Aim* aim=nullptr,Pointer* scenery=nullptr) {
+    auto on=[&](Aim what,Pointer at) {if(aim) *aim=what;return at;};
+    on(Aim::None,{});
+    if(scenery) *scenery={};
     if(!frame.valid || frame.aspect<=0) return {};
     Pose viewer=centre(eyes);
     auto physical=tilt(viewer.axes,stereoRoll(eyes));
@@ -17,25 +51,124 @@ inline Pointer pointAt(const Frame& frame,const XrView* eyes,Settings cfg,float 
         float scale=.68f*std::min(1.f,frame.aspect);
         x/=scale;y*=frame.aspect/scale;
     } else {
-        frame.lens(cfg);
-        const auto source=yawBasis(frame.axes,cfg.reproject?frame.yaw-yaw:0.f);
-        const auto basis=cfg.correction.orient(tilt(viewer.axes,stereoRoll(eyes)*.01f*cfg.roll));
-        float vertical=calibration(cfg)*(cfg.vertical?1.f:1.f/frame.aspect);
-        float zoom=cfg.viewPercent*.01f;
-        x*=zoom;y*=zoom;
-        float side=std::max(0.f,std::abs(x)-.45f);
-        x+=std::copysign(side*side*.015f*cfg.sideFit,x);
+        const PictureLens lens(frame,eyes,cfg,yaw);
+        auto fit=[&] {
+            x*=lens.zoom;y*=lens.zoom;
+            float side=std::max(0.f,std::abs(x)-.45f);
+            x+=std::copysign(side*side*.015f*cfg.sideFit,x);
+        };
+        fit();
         if(hud && cfg.liveHud && cfg.paired()) {
-            Pointer pos{.5f+.5f*x/(vertical*frame.aspect),.5f-.5f*(y/vertical-cfg.hudLift*.02f)};
-            if(hud->onHud(pos,cfg.controls.locked)) return pos;
+            const float size=hud->hudShown;
+            Pointer pos{.5f+.5f*x/(lens.vertical*frame.aspect*size),.5f-.5f*(y/lens.vertical-cfg.hudLift*.02f)/size};
+            if(onFlat) {*onFlat=pos;onFlat->x=std::clamp(pos.x,0.f,.9999f);onFlat->y=std::clamp(pos.y,0.f,.9999f);}
+            if(hud->hudMoved) {
+                if(hud->onTools(pos,cfg.controls.locked)) return on(Aim::Panel,pos);
+                Pointer game;
+                if(hud->currentHud.find(pos,game,&hud->paint.map)) return on(Aim::Panel,game);
+            } else if(hud->onHud(pos,cfg.controls.locked)) return on(Aim::Panel,pos);
         }
-        float lens=std::tan(cfg.fov*3.141592654f/360.f)/calibration(cfg);
-        auto p=source.local(basis.forward+(basis.right*x+basis.up*y)*lens);
+        if(ground) {
+            // The eyes see the map from beside the hand. Look at the place
+            // itself, not along the laser.
+            const V q=physical.local(*ground-viewer.pos);
+            if(q.z<=.001f) return {};
+            x=q.x/q.z;y=q.y/q.z;fit();
+        }
+        const V p=lens.turn(x,y,1);
         if(p.z<=.001f) return {};
-        x=p.x/(p.z*vertical*lens*frame.aspect);y=p.y/(p.z*vertical*lens)-cfg.hudLift*.02f;
+        x=p.x/p.z;y=p.y/p.z;
     }
     if(!(std::abs(x)<1 && std::abs(y)<1)) return {};
-    return {.5f+.5f*x,.5f-.5f*y};
+    const Pointer scene{.5f+.5f*x,.5f-.5f*y};
+    if(scenery) *scenery=scene;
+    // The game still has the panel here that the headset shows elsewhere. A
+    // click meant for the map must not press one of its buttons.
+    if(hud && hud->hudMoved && !cfg.overview && cfg.paired() && hud->currentHud.contains(scene) && hud->paint.map.painted(scene)) return on(Aim::Hidden,{});
+    return on(Aim::Scene,scene);
+}
+// The game keeps the army panel in the middle of its own screen, and the map
+// behind it is out of reach for the mouse: no sword over an enemy, no order.
+// While the laser rests there, ask the script to slide the panel away.
+struct StepAside {
+    HudRegions was;
+    PaintMap paint;
+    Pointer at;
+    bool on=false;
+    ULONGLONG since=0,seen=0;
+    void update(Aim aim,Pointer scene,Pointer flat,const HudRegions& hud,const PaintMap& painted,bool held,ULONGLONG now) {
+        if(!on) {
+            if(aim!=Aim::Hidden || held) {since=0;return;}
+            if(!since) since=now;
+            if(now-since<90) return;
+            on=true;was=hud;paint=painted;seen=now;
+        }
+        Pointer ignored;
+        // Where the headset showed the panel, the laser wants it back.
+        const bool behind=scene.x>=0 && (aim==Aim::Scene || aim==Aim::Hidden) && was.contains(scene) && !was.find(flat,ignored,&paint);
+        if(scene.x>=0) at=scene;
+        if(behind || held) seen=now;
+        if(now-seen>250) {on=false;since=0;}
+    }
+    // The script knows the request by numbers above the usual 0 to 1.
+    Pointer tell(Pointer usual) const {
+        if(!on || at.x<0) return usual;
+        return {at.x+2,at.y+2};
+    }
+};
+// Follows the place where the laser meets the campaign map. The answer comes
+// from the depth of the picture, a frame or two late, so remember how high the
+// ground is there and let the laser of this moment meet that height.
+struct MapLaser {
+    bool known=false,straight=false,edge=false;
+    float height=0,along=0;
+    V point{};
+    ULONGLONG when=0;
+    int answers=0;
+    // game metres per metre in the room
+    void answer(const float (&r)[4],const TraceState::Ray& ray,float scale,ULONGLONG now) {
+        when=now;
+        const bool hit=r[1]>.5f && r[0]>0;
+        if(!hit && !(r[2]>0)) {known=false;return;}
+        straight=!hit;edge=hit && r[1]>1.5f;
+        along=hit?r[0]:r[2];
+        const V at=(straight?ray.eye:ray.start)+ray.dir*along;
+        const float up=ray.height+(at.y-ray.eye.y)*scale;
+        // Leaves and rocks make the ground a little rough. Real steps are kept.
+        height=known && std::abs(up-height)<.35f?height+(up-height)*.6f:up;
+        known=true;++answers;
+    }
+    // eye and its camera's height now, and where the laser is now.
+    bool place(V eye,float camera,V start,V dir,float scale,ULONGLONG now) {
+        if(!known || now-when>400) {known=false;return false;}
+        const V from=straight?eye:start;
+        float t=along;
+        if(dir.y<-.04f) {
+            const float y=eye.y+(height-camera)/scale;
+            const float meets=(y-from.y)/dir.y;
+            if(meets>along*.4f && meets<along*2.5f) t=meets;
+        }
+        point=from+dir*t;
+        return true;
+    }
+    // Before the first answer, or without depth: level ground below the head.
+    bool level(V eye,float above,V start,V dir) {
+        if(dir.y>=-.05f) return false;
+        const float t=(eye.y-above-start.y)/dir.y;
+        if(!(t>.05f && t<60)) return false;
+        point=start+dir*t;
+        return true;
+    }
+};
+// Ask where the laser meets the picture that is on show.
+inline bool traceLaser(Renderer& r,const XrView* eyes,Settings cfg,float yaw,V start,V dir) {
+    const auto* f=r.depthFrame();
+    if(!f) return false;
+    const PictureLens lens(*f,eyes,cfg,yaw);
+    const V eye=vec(eyes[r.sync.drawn].pose.position);
+    const V a=lens.line(start-eye),b=lens.line(dir);
+    const float m=float(cfg.scale);
+    return r.askLaser(*f,{a.x,a.y,a.z,a.z*m},{b.x,b.y,b.z,b.z*m},{start,dir,eye,f->camera.pos.y});
 }
 
 // All desktop side effects live here. Only own button presses started by this
@@ -48,8 +181,7 @@ struct WindowMouse {
     unsigned moved=0,skipped=0;
     bool kDown=false,tabDown=false;
     static bool accepts(HWND game,HWND window) {
-        return game && window && (window==game || IsChild(game,window) || IsChild(window,game) ||
-                                   GetAncestor(window,GA_ROOT)==GetAncestor(game,GA_ROOT));
+        return sameWindow(game,window);
     }
     bool focus() const {
         DWORD pid=0;

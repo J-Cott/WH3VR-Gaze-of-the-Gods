@@ -2,6 +2,7 @@
 #include "camera.h"
 #include "overlay.h"
 #include "tracked.h"
+#include "map_cursor.h"
 #include <wrl/client.h>
 #include <DirectXPackedVector.h>
 #include "vs.h"
@@ -19,6 +20,8 @@
 #include "mask.h"
 #include "split_alpha.h"
 #include "split_check.h"
+#include "trace.h"
+#include "paint.h"
 #include "hudsplit.h"
 
 namespace bvr {
@@ -40,6 +43,7 @@ struct Frame {
     ComPtr<ID3D11ShaderResourceView> view,filtered;
     ComPtr<ID3D11RenderTargetView> filterTarget;
     int filteredAt=-1;
+    UnitInfo filteredAway{};
     float aspect=1;
     UINT width=0,height=0;
     int cameraFov=0,baseFov=0;
@@ -105,8 +109,36 @@ struct SplitState {
     UINT width=0,height=0;int now=0,wait=0;
     static constexpr UINT checkW=160,checkH=90;
 };
+// The place where the laser meets the map, read back a frame or two later.
+// The question goes along with the answer, because the hand has moved on.
+struct TraceState {
+    struct Ray {
+        V start{},dir{},eye{};   // In the room
+        float height=0;          // Of that eye's camera, in game metres
+    };
+    struct Slot {ComPtr<ID3D11Texture2D> read;Ray ray;bool busy=false;};
+    ComPtr<ID3D11PixelShader> shader;
+    ComPtr<ID3D11Buffer> buffer;
+    ComPtr<ID3D11Texture2D> pixel;
+    ComPtr<ID3D11RenderTargetView> target;
+    Slot slots[4];
+    int next=0;
+    bool ready=false,failed=false;
+};
+// The painted parts of the interface, read back a few times a second.
+struct PaintState {
+    ComPtr<ID3D11PixelShader> shader;
+    ComPtr<ID3D11Texture2D> image,read;
+    ComPtr<ID3D11RenderTargetView> target;
+    bool ready=false,failed=false,busy=false;
+    ULONGLONG asked=0;
+    PaintMap map;
+};
 struct Renderer {
+    MapCursor mapCursor;
     SyncState sync;
+    TraceState laser;
+    PaintState paint;
     SplitState split;
     HudCapture* hudCapture=nullptr;
     bool splitWanted=false;
@@ -163,16 +195,92 @@ struct Renderer {
         immediate->CopySubresourceRegion(wheelTexture.Get(),0,0,0,0,f.texture.Get(),0,&box);
         wheelOf=map;
     }
+    // The game opens and closes its tooltip by its own rules, and any gap would
+    // make the copy on the wrist flash. Keep a picture of the text once it has
+    // proved steady, and show that until the next one is ready.
+    struct TipKeeper {
+        struct Picture {
+            ComPtr<ID3D11Texture2D> texture;
+            ComPtr<ID3D11ShaderResourceView> view;
+            UnitInfo rect{};
+        } pictures[2];
+        int shown=-1,key=0,shownKey=0;
+        bool taken=false;
+        UnitInfo steady{};
+        ULONGLONG since=0,keyAt=0,seen=0,shownAt=0,takenAt=0;
+        static bool same(const UnitInfo& a,const UnitInfo& b) {
+            return std::abs(a.x-b.x)+std::abs(a.y-b.y)+std::abs(a.dx-b.dx)+std::abs(a.dy-b.dy)<.0015f;
+        }
+        void clear() {shown=-1;key=shownKey=0;taken=false;steady={};}
+        // now: the tooltip that the game reports at this moment, if any.
+        // copy(picture) takes it from the newest game image.
+        template<class Copy> void update(int icon,const UnitInfo& now,ULONGLONG time,Copy copy) {
+            if(!icon) {clear();return;}
+            if(icon!=key) {key=icon;keyAt=time;taken=false;steady={};seen=time;}
+            if(now.valid()) {
+                seen=time;
+                if(!steady.valid() || !same(steady,now)) {steady=now;since=time;taken=false;}
+                // If it never comes to rest, some picture is better than none.
+                const bool waited=shownKey!=key && time-keyAt>900;
+                const bool due=shown<0 || shownKey!=key || time-shownAt>300;
+                auto& spare=pictures[shown==0?1:0];
+                if(due && !taken && (time-since>=90 || waited)) {
+                    taken=copy(spare,now);takenAt=time;
+                    if(taken) spare.rect=now;
+                }
+                if(taken && (time-takenAt>=90 || waited)) {
+                    shown=shown==0?1:0;shownKey=key;shownAt=time;taken=false;
+                }
+            } else {taken=false;steady={};}
+            // The text of the last icon bridges the wait for this one.
+            if(shown>=0 && shownKey!=key && time-keyAt>650) shown=-1;
+            if(shown>=0 && time-seen>2500) shown=-1;
+        }
+        UnitInfo rect() const {return shown<0?UnitInfo{}:pictures[shown].rect;}
+        ID3D11ShaderResourceView* view() const {return shown<0?nullptr:pictures[shown].view.Get();}
+    } tips;
+    // Where the game draws its own copy. Taken out of the scene.
+    UnitInfo tipAway{};
+    bool copyTip(TipKeeper::Picture& to,ID3D11Texture2D* from,const UnitInfo& at) {
+        if(!from || !at.valid()) return false;
+        D3D11_TEXTURE2D_DESC d{},old{};from->GetDesc(&d);
+        const UINT x=UINT(at.x*d.Width+.5f),y=UINT(at.y*d.Height+.5f);
+        const UINT w=std::min(d.Width-std::min(d.Width,x),UINT(at.dx*d.Width+.5f)),h=std::min(d.Height-std::min(d.Height,y),UINT(at.dy*d.Height+.5f));
+        if(w<2 || h<2 || d.SampleDesc.Count!=1) return false;
+        const bool blue=d.Format==DXGI_FORMAT_B8G8R8A8_UNORM || d.Format==DXGI_FORMAT_B8G8R8A8_TYPELESS || d.Format==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        d.Format=blue?DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        if(to.texture) to.texture->GetDesc(&old);
+        if(old.Width!=w || old.Height!=h || old.Format!=d.Format) {
+            to.view.Reset();to.texture.Reset();
+            d.Width=w;d.Height=h;d.MipLevels=d.ArraySize=1;d.Usage=D3D11_USAGE_DEFAULT;
+            d.BindFlags=D3D11_BIND_SHADER_RESOURCE;d.CPUAccessFlags=d.MiscFlags=0;
+            if(FAILED(device->CreateTexture2D(&d,nullptr,&to.texture)) ||
+               FAILED(device->CreateShaderResourceView(to.texture.Get(),nullptr,&to.view))) {to.view.Reset();to.texture.Reset();return false;}
+        }
+        D3D11_BOX box{x,y,0,x+w,y+h,1};
+        immediate->CopySubresourceRegion(to.texture.Get(),0,0,0,0,from,0,&box);
+        return true;
+    }
     bool wheelKept(const SpellMap& map) const {
         return wheelView && map.valid() && std::abs(map.x-wheelOf.x)+std::abs(map.y-wheelOf.y)<.002f &&
-               std::abs(map.dx-wheelOf.dx)<.002f;
+               std::abs(map.dx-wheelOf.dx)+std::abs(map.dy-wheelOf.dy)<.002f;
     }
+    // How large the flat interface was drawn last, for the laser, and whether
+    // its panels were in their own places in the headset.
+    float hudShown=1;
+    bool hudMoved=false;
+    // The game paints no interface now. Nothing may be cut out of the scene or
+    // laid over it where the panels usually are.
+    bool noHud=false;
     // Panel source for the eye being drawn, and the mask of moving world.
     ID3D11ShaderResourceView *panelImage=nullptr,*panelOther=nullptr;
     int liveFrames=0;
     bool onHud(Pointer pos,bool locked) const {
         if(currentHud.contains(pos)) return true;
         if(groups.hit(pos)) return true;
+        return onTools(pos,locked);
+    }
+    bool onTools(Pointer pos,bool locked) const {
         for(auto& tool:tools) if(tool.hit(pos,locked)) return true;
         return false;
     }
@@ -432,8 +540,12 @@ struct Renderer {
             }
         }
         const int key=sharp+(bare?1000:0);
-        if(f.filteredAt!=key) {
+        const UnitInfo gone=bare?tipAway:UnitInfo{};
+        const auto& was=f.filteredAway;
+        if(f.filteredAt!=key || gone.x!=was.x || gone.y!=was.y || gone.dx!=was.dx || gone.dy!=was.dy) {
+            f.filteredAway=gone;
             Projection data{};
+            data.away[0]=gone.x;data.away[1]=gone.y;data.away[2]=gone.dx;data.away[3]=gone.dy;
             data.surface[0]=float(f.width);data.surface[1]=float(f.height);data.surface[2]=sharp*.01f;
             if(bare) {data.live[2]=2;f.baked.project(data.previous);splitInputs(f.cleanView.Get(),nullptr);}
             pass(data,filter.Get(),f.view.Get(),nullptr,f.filterTarget.Get(),f.width,f.height);
@@ -488,6 +600,114 @@ struct Renderer {
         std::copy(sync.lens,sync.lens+4,p.disparity);
         pass(p,sync.copy.Get(),f.view.Get(),source,f.zTarget.Get(),f.zWidth,f.zHeight);
         return f.depthReady=true;
+    }
+    bool initTrace() {
+        auto& l=laser;
+        if(l.ready || l.failed) return l.ready;
+        D3D11_BUFFER_DESC b{};b.ByteWidth=64;b.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        D3D11_TEXTURE2D_DESC t{};
+        t.Width=t.Height=t.MipLevels=t.ArraySize=t.SampleDesc.Count=1;t.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
+        t.BindFlags=D3D11_BIND_RENDER_TARGET;
+        l.failed=FAILED(device->CreatePixelShader(bvr_trace,sizeof(bvr_trace),nullptr,&l.shader)) ||
+            FAILED(device->CreateBuffer(&b,nullptr,&l.buffer)) || FAILED(device->CreateTexture2D(&t,nullptr,&l.pixel)) ||
+            FAILED(device->CreateRenderTargetView(l.pixel.Get(),nullptr,&l.target));
+        t.BindFlags=0;t.Usage=D3D11_USAGE_STAGING;t.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        for(auto& slot:l.slots) l.failed=l.failed || FAILED(device->CreateTexture2D(&t,nullptr,&slot.read));
+        return l.ready=!l.failed;
+    }
+    // The picture on show together with its own depth and camera.
+    const Frame* depthFrame() const {
+        const auto& f=frames[sync.drawn];
+        return sync.active && f.valid && f.depthReady && f.measured && f.camera.metric()?&f:nullptr;
+    }
+    // a+b*t: across, up and into the picture, and the distance in game metres.
+    bool askLaser(const Frame& f,const float (&a)[4],const float (&b)[4],const TraceState::Ray& ray) {
+        if(!initTrace()) return false;
+        auto& slot=laser.slots[laser.next];
+        if(slot.busy) return false;
+        constexpr float first=.12f,last=90.f;
+        float data[16]{a[0],a[1],a[2],a[3],b[0],b[1],b[2],b[3],
+                       first,last,std::pow(last/first,1/215.f),1,
+                       f.camera.za,f.camera.zb,float(f.zWidth),float(f.zHeight)};
+        immediate->UpdateSubresource(laser.buffer.Get(),0,nullptr,data,0,0);
+        draw->VSSetShader(vertex.Get(),nullptr,0);
+        draw->VSSetConstantBuffers(0,1,constants.GetAddressOf());
+        draw->PSSetShader(laser.shader.Get(),nullptr,0);
+        draw->PSSetConstantBuffers(0,1,laser.buffer.GetAddressOf());
+        draw->PSSetShaderResources(1,1,f.zView.GetAddressOf());
+        draw->OMSetRenderTargets(1,laser.target.GetAddressOf(),nullptr);
+        D3D11_VIEWPORT vp{0,0,1,1,0,1};
+        draw->RSSetViewports(1,&vp);
+        draw->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        draw->Draw(3,0);
+        draw->CopyResource(slot.read.Get(),laser.pixel.Get());
+        ComPtr<ID3D11CommandList> list;
+        if(FAILED(draw->FinishCommandList(FALSE,&list))) {laser.failed=true;laser.ready=false;return false;}
+        immediate->ExecuteCommandList(list.Get(),TRUE);
+        slot.ray=ray;slot.busy=true;
+        laser.next=(laser.next+1)%4;
+        return true;
+    }
+    // The newest answer that has arrived. Never waits for the GPU.
+    bool laserAnswer(float (&out)[4],TraceState::Ray& ray) {
+        bool any=false;
+        if(!laser.ready) return false;
+        for(int i=0;i<4;++i) {
+            auto& slot=laser.slots[(laser.next+i)%4];
+            if(!slot.busy) continue;
+            D3D11_MAPPED_SUBRESOURCE m{};
+            const HRESULT hr=immediate->Map(slot.read.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+            if(hr==DXGI_ERROR_WAS_STILL_DRAWING) break;
+            slot.busy=false;
+            if(FAILED(hr)) continue;
+            memcpy(out,m.pData,sizeof out);
+            immediate->Unmap(slot.read.Get(),0);
+            ray=slot.ray;any=true;
+        }
+        return any;
+    }
+    // Look at the interface now and then. Never waits for the GPU.
+    void askPaint(bool wanted,ULONGLONG now) {
+        auto& p=paint;
+        if(p.busy) {
+            D3D11_MAPPED_SUBRESOURCE m{};
+            const HRESULT hr=immediate->Map(p.read.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+            if(hr==DXGI_ERROR_WAS_STILL_DRAWING) return;
+            p.busy=false;
+            if(SUCCEEDED(hr)) {
+                for(int y=0;y<PaintMap::h;++y)
+                    memcpy(p.map.cells+y*PaintMap::w,static_cast<const char*>(m.pData)+y*m.RowPitch,PaintMap::w);
+                immediate->Unmap(p.read.Get(),0);
+                p.map.when=p.asked;p.map.known=true;
+            }
+        }
+        if(now-p.map.when>1000) p.map.known=false;
+        if(!wanted || now-p.asked<60 || p.failed || split.failed || !split.ready || !split.coverView[split.now]) return;
+        if(!p.ready) {
+            D3D11_TEXTURE2D_DESC t{};
+            t.Width=PaintMap::w;t.Height=PaintMap::h;t.MipLevels=t.ArraySize=t.SampleDesc.Count=1;t.Format=DXGI_FORMAT_R8_UNORM;
+            t.BindFlags=D3D11_BIND_RENDER_TARGET;
+            auto r=t;r.BindFlags=0;r.Usage=D3D11_USAGE_STAGING;r.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            p.failed=FAILED(device->CreatePixelShader(bvr_paint,sizeof(bvr_paint),nullptr,&p.shader)) ||
+                FAILED(device->CreateTexture2D(&t,nullptr,&p.image)) || FAILED(device->CreateTexture2D(&r,nullptr,&p.read)) ||
+                FAILED(device->CreateRenderTargetView(p.image.Get(),nullptr,&p.target));
+            p.ready=!p.failed;
+            if(p.failed) return;
+        }
+        draw->VSSetShader(vertex.Get(),nullptr,0);
+        draw->VSSetConstantBuffers(0,1,constants.GetAddressOf());
+        draw->PSSetShader(p.shader.Get(),nullptr,0);
+        draw->PSSetShaderResources(1,1,split.coverView[split.now].GetAddressOf());
+        draw->OMSetRenderTargets(1,p.target.GetAddressOf(),nullptr);
+        D3D11_VIEWPORT vp{0,0,float(PaintMap::w),float(PaintMap::h),0,1};
+        draw->RSSetViewports(1,&vp);
+        draw->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        draw->Draw(3,0);
+        draw->CopyResource(p.read.Get(),p.image.Get());
+        ComPtr<ID3D11CommandList> list;
+        if(FAILED(draw->FinishCommandList(FALSE,&list))) {p.failed=true;return;}
+        immediate->ExecuteCommandList(list.Get(),TRUE);
+        p.busy=true;p.asked=now;
     }
     // Begin a display update from one new image. baseline points from the left
     // to the right eye in game metres. The other eye needs no draw of its own.
@@ -573,7 +793,7 @@ struct Renderer {
         draw->PSSetShaderResources(4,1,sync.cellView[0].GetAddressOf());
         run(sync.spread.Get(),sync.cellTarget[1].Get(),cw,ch);
         // Not needed while the interface is kept apart.
-        if(!(splitWanted && hudCapture && hudCapture->locked && a.clean && !split.failed)) {
+        if(!noHud && !(splitWanted && hudCapture && hudCapture->locked && a.clean && !split.failed)) {
             auto& h=frames[1-side];
             const float zero[4]{};
             // A panel opened, closed or moved. Treat the area as interface
@@ -669,7 +889,7 @@ struct Renderer {
         panelImage=liveImage.Get();panelOther=nullptr;
         bool bare=false;
         auto plateOf=[&](int i,Frame& other)->Frame& {return frames[i].valid && splits(frames[i],settings)?frames[i]:other;};
-        if(liveImage && settings.liveHud && settings.paired()) {
+        if(liveImage && settings.liveHud && settings.paired() && !noHud) {
             p.live[0]=1;
             float lit=std::clamp((barFade-.18f)/.5f,0.f,1.f);
             p.live[3]=lit*lit*(3-2*lit);
@@ -691,11 +911,23 @@ struct Renderer {
                 updateCover(plate);updateCover(f);
                 if(!split.failed) {
                     bare=true;p.live[2]=2;
-                    panelImage=plate.view.Get();plate.baked.project(p.regions);
+                    panelImage=plate.view.Get();plate.baked.project(p.regions);plate.baked.project(p.shown,true);
                 }
             }
         }
+        // Without the separate layer the interface is part of the scene and
+        // has to stay exactly over itself.
+        hudShown=p.layout[0]=bare?settings.hudScale:1.f;
+        hudMoved=bare && currentHud.moved;
+        if(hudMoved && pointer.x>=0 && !onTools(pointer,settings.controls.locked) && currentHud.contains(pointer) && paint.map.painted(pointer)) {
+            const auto at=currentHud.show(pointer);p.cursor[0]=at.x;p.cursor[1]=at.y;
+        }
         overlay.project(p,eye);
+        if(tipAway.valid()) {p.away[0]=tipAway.x;p.away[1]=tipAway.y;p.away[2]=tipAway.dx;p.away[3]=tipAway.dy;}
+        if(settings.campaign && mapCursor.active) {
+            p.mapIcon[0]=mapCursor.hotX;p.mapIcon[1]=mapCursor.hotY;
+            p.mapIcon[2]=p.cursor[2]*3.5f;
+        }
         if(modelsEnabled && scene.beam) p.cursor[0]=-1;
         // Most Touch frames have no overlays and a native laser. Avoid the
         // legacy cursor, HUD, depth and menu work on every eye pixel.
@@ -733,15 +965,18 @@ struct Renderer {
         draw->PSSetSamplers(0,1,sampler.GetAddressOf());
         ID3D11ShaderResourceView* inputs[]={colour,depth,p.board[3]>0?overlay.srv.Get():nullptr,p.live[0]?panelImage:colour};
         draw->PSSetShaderResources(0,4,inputs);
+        if(eye && mapCursor.active) draw->PSSetShaderResources(15,1,mapCursor.view.GetAddressOf());
         if(bareImage) {
             draw->PSSetShaderResources(10,1,&bareImage);
             if(coverImage) draw->PSSetShaderResources(8,1,&coverImage);
             if(pastPlate[0]) draw->PSSetShaderResources(11,2,pastPlate);
         } else if(p.live[2]) draw->PSSetShaderResources(8,1,&panelOther);
         if(p.groups[2]>0) draw->PSSetShaderResources(13,1,digits.srv.GetAddressOf());
-        if(p.tip[2]>0) {
+        if(p.board[3]>0 && (p.tip[2]>0 || p.away[2]>0)) {
             auto* kept=wheelKept(overlay.crop)?wheelView.Get():nullptr;
             draw->PSSetShaderResources(9,1,&kept);
+            auto* text=tips.view();
+            draw->PSSetShaderResources(14,1,&text);
         }
         if(extra) {
             draw->PSSetConstantBuffers(2,1,sync.buffer.GetAddressOf());

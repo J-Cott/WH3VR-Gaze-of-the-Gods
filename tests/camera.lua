@@ -1,3 +1,4 @@
+dofile("../../tests/game_strings.lua")
 local moves=0
 local blending=false
 local lastDuration=0
@@ -6,7 +7,7 @@ local realClock=os.clock
 local requested=0
 local clock=0
 os.clock=function() return clock end
-function ModLog(s) assert(not s:find("stopped"),s) end
+function ModLog(s) assert(not s:find_lua("stopped"),s) end
 function v(x,y,z)
     return {get_x=function()return x end,get_y=function()return y end,get_z=function()return z end}
 end
@@ -20,7 +21,7 @@ local cam={
     position=function() return p end,
     target=function() return t end,
     move_to=function(self,pos,target,time,linear,fov,queue)
-        assert((time==0 or (blending and linear and math.abs(time-.04)<.00001)) and not queue)
+        assert((time==0 or (time==.6 and not linear and fov==0) or (blending and linear and math.abs(time-.04)<.00001)) and not queue)
         lastDuration=time
         if arg[1]=="link" and pos:get_x()==58 and fov==85 then reached=true end
         requested=fov
@@ -55,7 +56,7 @@ end
 send("99 1 1 0 0 0 0 0 0 105 1 1")
 send("99 2 3 0 0 0 0 0 0 105 1 2")
 local pulse=assert(io.open("BattlefieldVR/reply.txt"))
-assert(pulse:read("*l"):find("BVR1 99 2 3 "))
+assert(pulse:read("*l"):find_lua("BVR1 99 2 3 "))
 pulse:close()
 send("99 3 0 0 0 0 0 0 0 105 1 3")
 assert(moves==0 and next(toggles)==nil)
@@ -64,7 +65,7 @@ send("101 2 4 0 0 0 0 0 0 105 1 2")
 assert(next(toggles)==nil)
 send("100 2 4 0 0 0 0 0 0 105 1 2")
 pulse=assert(io.open("BattlefieldVR/reply.txt"))
-assert(pulse:read("*l"):find("BVR1 100 2 4 "))
+assert(pulse:read("*l"):find_lua("BVR1 100 2 4 "))
 pulse:close()
 assert(toggles.MOUSE_ZOOM_CAMERA==false and toggles.MOUSE_HEIGHT_UP_DOWN==false)
 assert(toggles.KEYS_FORWARD_BACKWARDS==nil and toggles.KEYS_STRAFE_LEFT_RIGHT==nil)
@@ -130,7 +131,7 @@ local paused=moves
 send("8 3 2 0 0 0 0 0 1 78 1 3")
 assert(moves==paused)
 local stable=assert(io.open("BattlefieldVR/reply.txt"))
-assert(stable:read("*l"):find("BVR1 8 3 2"))
+assert(stable:read("*l"):find_lua("BVR1 8 3 2"))
 stable:close()
 p=v(17,40,20)
 send("8 4 2 0 0 0 0 0 1 78 1 4")
@@ -145,7 +146,7 @@ for seq=2,3 do
     local f=assert(io.open("BattlefieldVR/reply.txt"))
     local msg=f:read("*l")
     f:close()
-    assert(msg:find(string.format(" EYE %.5f 40.00000 20.00000",10+offset),1,true))
+    assert(msg:find_lua(string.format(" EYE %.5f 40.00000 20.00000",10+offset),1,true))
     assert(math.abs(p:get_x()-10-offset)<.00001 and t:get_x()==p:get_x() and lastDuration==0)
 end
 send("89 4 0 0 0 0 0 0 0 78 1 4")
@@ -161,15 +162,15 @@ do
         f:close()
         return msg
     end
-    assert(rig(2,0,2):find(" RIG 2 0"))
+    assert(rig(2,0,2):find_lua(" RIG 2 0"))
     local x,y=p:get_x(),p:get_y()
     local msg=rig(4,2,2)
-    assert(msg:find(" RIG 2 1 PRIOR 2 0") and math.abs(p:get_x()-x-.62)<.0001)
+    assert(msg:find_lua(" RIG 2 1 PRIOR 2 0") and math.abs(p:get_x()-x-.62)<.0001)
     assert(math.abs(p:get_y()-y-.07)<.0001 and p:get_y()>=13.12)
-    assert(rig(6,2,2):find(" RIG 6 0"))
-    assert(rig(7,3,7):find(" RIG 7 0"))
+    assert(rig(6,2,2):find_lua(" RIG 6 0"))
+    assert(rig(7,3,7):find_lua(" RIG 7 0"))
     clock=clock+.12
-    assert(rig(8,4,7):find(" RIG 8 0"))
+    assert(rig(8,4,7):find_lua(" RIG 8 0"))
     send("90 9 0 0 0 0 0 0 0 78 1 9")
     bm.get_terrain_height=old
     print("PASS  independent Lua eye cycle survives skipped packets, slope, head roll, recenter and stale mate")
@@ -188,7 +189,7 @@ do
     assert(moves-initial==450)
     local file=assert(io.open("BattlefieldVR/reply.txt"))
     local msg=file:read("*l");file:close()
-    assert(msg:find(" EXTRA 224 ") and msg:find(" RIG 450 0 PRIOR 448 1") and msg:find(" OLDER 448 0"),msg)
+    assert(msg:find_lua(" EXTRA 224 ") and msg:find_lua(" RIG 450 0 PRIOR 448 1") and msg:find_lua(" OLDER 448 0"),msg)
     tick();tick();assert(moves-initial==450)
     clocked(452);clocked(453);tick()
     assert(math.abs(p:get_x()-462.69)<.001)
@@ -318,6 +319,38 @@ do
     send("12 40 0 0 0 0 0 0 0 105 1 0")
     print("PASS  Touch pair with recorded drift, triple tap, changing cards, missed actions and dead units")
 end
+do
+    -- Partial VR. The game flies to a double-clicked card by itself. If it did
+    -- not, the script does, once, and never for a dead unit or empty space.
+    living=15
+    card.Position=function() return 1000,250 end
+    card.Id=function() return "54" end
+    unit.position=function() return v(400,2,500) end
+    p,t=v(10,40,20),v(10,0,50)
+    clock=50
+    local seq=1
+    send("77 1 1 0 0 0 0 0 0 105 1 0 -1 -1 -1 -1 0 0 0 0 0 0 0 0 0 0 11 1")
+    local function beat(serial,x,y)
+        seq=seq+1
+        send(string.format("77 %d 5 0 0 0 0 0 0 105 1 %d %.4f %.4f 0 0 0 10 0 100 3 -2 0 0 0 0 11 %d",seq,serial,x,y,seq))
+    end
+    local before=moves
+    beat(1,.516,.209)
+    clock=50.2 tick() assert(moves==before)
+    clock=50.4 tick() assert(moves==before+1 and math.abs(p:get_x()-400)<90 and math.abs(p:get_z()-500)<90 and t:get_x()==400 and t:get_z()==500)
+    clock=50.9 beat(1,.516,.209) clock=51.5 tick() assert(moves==before+1)
+    p,t=v(10,40,20),v(10,0,50)
+    clock=52 beat(2,.516,.209) p=v(60,30,80) clock=52.5 beat(2,.516,.209) assert(moves==before+1)
+    p=v(10,40,20)
+    clock=53 beat(3,.1,.1) clock=53.5 beat(3,.1,.1) assert(moves==before+1)
+    living=0
+    clock=54 beat(4,.516,.209) clock=54.5 beat(4,.516,.209) assert(moves==before+1)
+    living=15
+    send("77 90 0 0 0 0 0 0 0 105 1 90")
+    clock=0
+    p,t=v(10,40,20),v(10,0,50)
+    print("PASS  Partial VR double-click on a unit card, by the game or by the script")
+end
 local ui={}
 for _,name in ipairs({"battle_orders","porthole_parent","winds_of_magic","info_panel_parent","army_ability_container","BOP_frame","radar_holder"}) do
     ui[name]={x=0,y=0,alpha=255,Address=function() return name end,Visible=function() return true end,
@@ -425,12 +458,12 @@ disabled=false;selected=false;click(3);assert(casts==1)
 selected=true
 local both=readSpells()
 local abilityToken=assert(both:match(" L 2000 1500 360 920 278 1 360 850 28 K (%d+) I "))
-click(4,10,token);assert(uses==0)
-click(5,10,abilityToken);assert(uses==1 and casts==1)
-click(5,10,abilityToken);assert(uses==1)
-available=false;click(6,10,abilityToken);assert(uses==1)
+click(4,16,token);assert(uses==0)
+click(5,16,abilityToken);assert(uses==1 and casts==1)
+click(5,16,abilityToken);assert(uses==1)
+available=false;click(6,16,abilityToken);assert(uses==1)
 assert(readSpells():match(" L 2000 1500 360 920 278 0 K %d+ G 1 360 850 28"))
-available=true;readSpells();click(7,10,abilityToken);assert(uses==1)
+available=true;readSpells();click(7,16,abilityToken);assert(uses==1)
 -- The overcast button sits on the wheel, not among the spell slots.
 do
     overcast=overcastButton
@@ -442,6 +475,50 @@ do
     spellOn=false;assert(not readSpells(),"the button alone is no spell wheel")
     spellOn=true;overcast=nil;readSpells()
     print("PASS  overcast button on the wheel can be pressed next to the spells")
+end
+-- Army abilities stand above the wheel. The window grows up to them, and they
+-- can be used from the wrist like the spells.
+do
+    local panel=ui.army_ability_container
+    local find_before,count_before,child_before=find_uicomponent,panel.ChildCount,panel.Find
+    local used,ready=0,true
+    local function part(id,x,y,w,h,parts,timer)
+        local c={id=id,timer=timer}
+        function c:Id() return id end
+        function c:Address() return id end
+        function c:Visible() return true end
+        function c:IsDisabled() return not ready end
+        function c:SimulateLClick() used=used+1 end
+        function c:Position() return x,y end
+        function c:Width() return w end
+        function c:Height() return h end
+        function c:ChildCount() return #(parts or {}) end
+        function c:Find(i) return parts[i+1] end
+        return c
+    end
+    local near=part("button_ability_one",1600,650,80,80,nil,true)
+    local high=part("button_ability_two",1530,560,80,80,nil,true)
+    local far=part("button_ability_far",900,560,80,80,nil,true)
+    local holder=part("button_holder_two",1520,550,100,100,{high},true)
+    local all=part("army_ability_parent",1500,540,200,220,{near,holder,far})
+    function panel:ChildCount() return 1 end
+    function panel:Find() return all end
+    function find_uicomponent(root,name,...)
+        if name=="dy_time_remaining" then return type(root)=="table" and root.timer and {} or nil end
+        return find_before(root,name,...)
+    end
+    local line=readSpells()
+    -- The wheel's square begins at 781. The top button ends at 600-57.
+    local fresh=assert(line:match("^ S 2000 1500 1570 920 278 3 1570 850 28 1640 690 38 1570 600 38 K (%d+) Y 238 "),line)
+    click(20,2,fresh);assert(used==1 and casts==1)
+    click(21,3,fresh);assert(used==2)
+    ready=false
+    line=readSpells()
+    assert(line:match("^ S 2000 1500 1570 920 278 1 1570 850 28 K %d+ G 2 1640 690 38 1570 600 38 Y 238 "),line)
+    spellOn=false;assert(not readSpells(),"army abilities alone open no wheel");spellOn=true
+    find_uicomponent,panel.ChildCount,panel.Find=find_before,count_before,child_before
+    readSpells()
+    print("PASS  the window above the spell wheel reaches the army abilities, and they can be used")
 end
 -- Rest the cursor on the spell. The game opens its tooltip near the root,
 -- with a stale outer size, a frame inside it and unrelated widgets around it.
@@ -475,14 +552,14 @@ do
     assert(not hover(.1,.1))
     -- update() sends two decimals. .79 and .57 land inside the icon.
     local seen=hover(.79,.57)
-    assert(seen and seen:find(" H 2000 1500 1100 300 411 520",1,true),seen)
+    assert(seen and seen:find_lua(" H 2000 1500 1100 300 411 520",1,true),seen)
     tip.on=false;assert(not hover(.79,.57))
     odd.on=true;seen=hover(.79,.57)
-    assert(seen and seen:find(" H 2000 1500 900 200 300 200",1,true),seen)
+    assert(seen and seen:find_lua(" H 2000 1500 900 200 300 200",1,true),seen)
     odd.on=false
     -- A spell without enough magic still explains itself.
     tip.on,disabled=true,true;hover(.1,.1);seen=hover(.79,.57)
-    assert(seen and seen:find(" H 2000 1500 1100 300 411 520",1,true),seen)
+    assert(seen and seen:find_lua(" H 2000 1500 1100 300 411 520",1,true),seen)
     tip.on,disabled=false,false
     for i=1,25 do assert(not hover(.79,.57)) end
     core.get_ui_root=before
@@ -507,13 +584,13 @@ do
         local line=file:read("*l");file:close()
         return line
     end
-    selected=false;assert(track(2,1):find(" FOLLOW 1 %-1"))
+    selected=false;assert(track(2,1):find_lua(" FOLLOW 1 %-1"))
     selected=true
     local start=track(3,2)
-    assert(start:find(" FOLLOW 2 1") and math.abs(p:get_y()-4.2)<.01,start)
+    assert(start:find_lua(" FOLLOW 2 1") and math.abs(p:get_y()-4.2)<.01,start)
     assert(math.abs(p:get_x()-101)<.01 and math.abs(p:get_z()-199.5)<.01)
     unit.position=function() return v(102,2,203) end
-    assert(track(4,2):find(" FOLLOW 2 1") and p:get_x()>101 and p:get_x()<102)
+    assert(track(4,2):find_lua(" FOLLOW 2 1") and p:get_x()>101 and p:get_x()<102)
     -- The stick height arrives as an ordinary offset and stays on the unit.
     clock=clock+.05
     send("91 40 2 0 1.5 0 0 0 1 105 1 2 -1 -1 .5 .8 0 10 230 24 3 -3 0 40")
@@ -522,9 +599,9 @@ do
     send("91 41 2 0 -9 0 0 0 1 105 1 2 -1 -1 .5 .8 0 10 230 24 3 -3 0 41")
     assert(p:get_y()>=3.6-.001 and p:get_y()<4,p:get_y())
     print("PASS  shoulder view starts a little higher, follows the stick height and never goes below ground")
-    assert(track(45,3):find(" FOLLOW 3 0") and p:get_x()==10 and p:get_y()==40)
-    assert(track(46,4):find(" FOLLOW 4 1"))
-    living=0;assert(track(47,4):find(" FOLLOW 4 %-2") and p:get_x()==10)
+    assert(track(45,3):find_lua(" FOLLOW 3 0") and p:get_x()==10 and p:get_y()==40)
+    assert(track(46,4):find_lua(" FOLLOW 4 1"))
+    living=0;assert(track(47,4):find_lua(" FOLLOW 4 %-2") and p:get_x()==10)
     living=15
     local function stereo(seq)
         clock=clock+.02
@@ -601,7 +678,7 @@ assert(ui.battle_orders.alpha==255)
 send("18 19 2 0 0 0 0 0 1 105 1 0 -1 -1 .5 .8 0 10 230 24 3 0 0 -50 -100 0 11 19")
 assert(ui.battle_orders.x==-100 and ui.battle_orders.y==-300)
 local reply=assert(io.open("BattlefieldVR/reply.txt"))
-assert(reply:read("*l"):find(" B 2000 1500 450 950 900 250"))
+assert(reply:read("*l"):find_lua(" B 2000 1500 450 950 900 250"))
 reply:close()
 local lastMoves=moves
 send("18 20 2 0 0 0 0 0 1 105 1 0 -1 -1 .5 .8 1 10 230 24 3 0 0 -50 -100 1 11 20")
@@ -647,17 +724,17 @@ do
     local change="125 30 -10 75 -40 50 150 90 -25 110"
     for i=2,10 do
         local line=layout(i,change)
-        assert(line:find(" B 2000 1500 450 950 900 250"),line)
-        assert(line:find(" BAR 2000 1500 292 "),line)
-        assert(line:find(" P 2000 1500 530 770 180 180"),line)
-        assert(line:find(" W 2000 1500 1190 860 360 360"),line)
-        assert(line:find(" D 2000 1500 650 298 308 506"),line)
+        assert(line:find_lua(" B 2000 1500 450 950 900 250"),line)
+        assert(line:find_lua(" BAR 2000 1500 292 "),line)
+        assert(line:find_lua(" P 2000 1500 530 770 180 180"),line)
+        assert(line:find_lua(" W 2000 1500 1190 860 360 360"),line)
+        assert(line:find_lua(" D 2000 1500 650 298 308 506"),line)
         assert(not left.rw and not left.rh)
     end
     local bad=layout(11,"125 30 -10 75 -40 50 201 90 -25 110")
-    assert(bad:find("BVR1 19 10 "))
+    assert(bad:find_lua("BVR1 19 10 "))
     local edge=layout(12,"125 -1000 1000 75 1000 -1000 150 90 -25 110")
-    assert(edge:find(" P 2000 1500 0 1320 180 180") and edge:find(" W 2000 1500 1640 71 360 360"),edge)
+    assert(edge:find_lua(" P 2000 1500 0 1320 180 180") and edge:find_lua(" W 2000 1500 1640 71 360 360"),edge)
     layout(13,change,1)
     assert(strip.w==900 and left.w==240 and right.h==240 and stats.w==280)
     assert(strip.x==0 and left.x==0 and right.x==0 and stats.y==0)
@@ -742,7 +819,7 @@ do
         assert(mask.w==118 and mask.iw==118 and mask.ix==-10 and not mask.aw and not mask.ah)
         assert(slot.w==36 and slot.x==40 and slot.y==-14 and wheelFrame.h==120)
         assert(tower.h==140 and tower.y==-124 and army.y==right.y-125)
-        assert(line:find(" A 2000 1500 ") and line:find(" D 2000 1500 644 288 152 250"),line)
+        assert(line:find_lua(" A 2000 1500 ") and line:find_lua(" D 2000 1500 644 288 152 250"),line)
         assert(detail.w==152 and attack.w==54 and attack.x==56 and plate.h==74)
         if i==16 then part(slot,"button_spell",6,6,60,60) end
         bar_native()
@@ -757,7 +834,7 @@ do
         local reply=layout(i,saved)
         assert(mask.w==130 and mask.ih==132 and plate.h==74 and attack.w==54)
         assert(tower.h==196 and slot.w==50 and slot.parts[1].w==42 and detail.w==152)
-        assert(reply:find(" D 2000 1500 ") and reply:find(" A 2000 1500 "))
+        assert(reply:find_lua(" D 2000 1500 ") and reply:find_lua(" A 2000 1500 "))
     end
     -- Spells dock on the middle of the wheel and arrive while it is large.
     -- They have to stay on the ring at each size, in both directions, also
@@ -858,22 +935,22 @@ do
         local line=f:read("*l");f:close();return line
     end
     local reply=six("0 0 0 0")
-    assert(reply:find(" U 2000 1500 778 0 443 126",1,true) and reply:find(" N 2000 1500 1682 0 318 244",1,true),reply)
+    assert(reply:find_lua(" U 2000 1500 778 0 443 126",1,true) and reply:find_lua(" N 2000 1500 1682 0 318 244",1,true),reply)
     reply=six("-100 200 -300 150")
     assert(timer.x==-200 and timer.y==300 and map.x==-600 and map.y==225 and timer.w==443 and map.h==244)
-    assert(reply:find(" U 2000 1500 578 296 443 130",1,true) and reply:find(" N 2000 1500 1082 225 318 244",1,true),reply)
+    assert(reply:find_lua(" U 2000 1500 578 296 443 130",1,true) and reply:find_lua(" N 2000 1500 1082 225 318 244",1,true),reply)
     for i=1,20 do reply=six("-100 200 -300 150") end
-    assert(reply:find(" FADE 10 ",1,true) or reply:find(" FADE 10",1,true),reply)
+    assert(reply:find_lua(" FADE 10 ",1,true) or reply:find_lua(" FADE 10",1,true),reply)
     assert(strip.alpha==26)
-    assert(not reply:find("GAMEMENU",1,true))
+    assert(not reply:find_lua("GAMEMENU",1,true))
     local lookup,menuShown=find_uicomponent,true
     function find_uicomponent(root,name,...)
         if name=="esc_menu" then return {Visible=function() return menuShown end} end
         return lookup(root,name,...)
     end
-    reply=six("-100 200 -300 150");assert(reply:find(" GAMEMENU",1,true),reply)
+    reply=six("-100 200 -300 150");assert(reply:find_lua(" GAMEMENU",1,true),reply)
     menuShown=false
-    reply=six("-100 200 -300 150");assert(not reply:find("GAMEMENU",1,true),reply)
+    reply=six("-100 200 -300 150");assert(not reply:find_lua("GAMEMENU",1,true),reply)
     find_uicomponent=lookup
     print("PASS  exit menu is reported while it is open")
     -- Unit groups: frames with a number appear beside the cards.
@@ -903,11 +980,11 @@ do
         local shownBar=strip.Visible
         strip.Visible=function() return barShown end
         local function look() for i=1,8 do reply=six("0 0 0 0") end return reply end
-        assert(look():find(" GROUPS 0 0 1",1,true) and reply:find(" UI 1",1,true),reply)
-        frames={frame(1),frame(3)};assert(look():find(" GROUPS 5 1 1",1,true),reply)
-        picked=false;frames={frame(9)};assert(look():find(" GROUPS 256 1 0",1,true),reply)
-        frames={};assert(look():find(" GROUPS 0 1 0",1,true),reply)
-        barShown=false;assert(look():find(" UI 0",1,true) and not reply:find("GROUPS",1,true),reply)
+        assert(look():find_lua(" GROUPS 0 0 1",1,true) and reply:find_lua(" UI 1",1,true),reply)
+        frames={frame(1),frame(3)};assert(look():find_lua(" GROUPS 5 1 1",1,true),reply)
+        picked=false;frames={frame(9)};assert(look():find_lua(" GROUPS 256 1 0",1,true),reply)
+        frames={};assert(look():find_lua(" GROUPS 0 1 0",1,true),reply)
+        barShown=false;assert(look():find_lua(" UI 0",1,true) and not reply:find_lua("GROUPS",1,true),reply)
         strip.Visible=shownBar;find_uicomponent=lookup
         print("PASS  unit group numbers read from the game, hidden interface reported")
     end

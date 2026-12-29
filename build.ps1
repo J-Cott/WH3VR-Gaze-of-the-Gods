@@ -48,6 +48,8 @@ try {
     try {
         & ..\lua.exe ..\..\tests\camera.lua
         if ($LASTEXITCODE) {throw 'Camera test failed'}
+        & ..\lua.exe ..\..\tests\campaign.lua
+        if ($LASTEXITCODE) {throw 'Campaign camera test failed'}
     } finally {Pop-Location}
     & .\build\render-test.exe
     if ($LASTEXITCODE) {throw 'Rendering test failed'}

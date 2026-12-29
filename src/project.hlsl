@@ -8,8 +8,12 @@ cbuffer Camera : register(b0) {
     float4 sideTools[5];
     float4 live, regions[8], previous[8];
     float4 tip;
+    float4 layout, shown[8];
     float4 groups, groupState;
+    float4 mapIcon;
+    float4 away;
 };
+Texture2D campaignIcon : register(t15);
 Texture2D<float> digits : register(t13);
 Texture2D image : register(t0);
 Texture2D<float> sceneDepth : register(t1);
@@ -18,6 +22,8 @@ Texture2D liveImage : register(t3);
 Texture2D<float> panelMask : register(t8);
 // The spell wheel from just before a tooltip opened over it.
 Texture2D wheelImage : register(t9);
+// The game's tooltip, kept steady for the wrist.
+Texture2D tipImage : register(t14);
 SamplerState linearClamp : register(s0);
 cbuffer Scene : register(b1) {float4 gameRows[18];}
 struct Vertex {
@@ -99,6 +105,10 @@ float DepthPS(Vertex v) : SV_Target {
     return sum/64;
 }
 float3 cardTools(float3 scene,float2 uv);
+// The place where the game itself draws a tooltip that the wrist shows.
+bool tipGone(float2 uv) {
+    return away.z>0 && all(uv>away.xy-.005) && all(uv<away.xy+away.zw+.005);
+}
 #include "split.hlsl"
 // One pass at the original game resolution. Estimate staircase coverage
 // from both diagonals and leave single-pixel lines and axial edges alone.
@@ -116,7 +126,7 @@ float4 ScenePS(Vertex v) : SV_Target {
     float2 dx=float2(1/surface.x,0),dy=float2(0,1/surface.y);
     float2 uv=v.uv;
     // Take the interface out of the 3D picture. splitPanels puts it back.
-    bareScene=live.z>1.5 && plateOutside(uv,false)<=0;
+    bareScene=live.z>1.5 && (plateOutside(uv,false)<=0 || tipGone(uv));
     float3 c=sceneTap(uv),n=sceneTap(uv-dy),s=sceneTap(uv+dy);
     float3 e=sceneTap(uv+dx),w=sceneTap(uv-dx);
     float3 nw=sceneTap(uv-dx-dy),ne=sceneTap(uv+dx-dy);
@@ -203,13 +213,34 @@ float3 sharpen(float2 uv,float2 du,float2 dv) {
 }
 float3 pointerAt(float3 col,float2 uv) {
     if(cursor.x<0 || cursor.z<=0) return col;
+    [branch] if(mapIcon.z>0) {
+        float2 iconUV=(uv-cursor.xy)*surface.xy/mapIcon.z+mapIcon.xy;
+        [branch] if(all(iconUV>=0) && all(iconUV<1)) {
+            float4 icon=campaignIcon.SampleLevel(linearClamp,iconUV,0);
+            return lerp(col,icon.rgb,icon.a);
+        }
+        return col;
+    }
     float2 p=(uv-cursor.xy)*surface.xy/cursor.z;
     float r=length(p);
     // Dark outer keyline, hollow centre, and a one-pixel hotspot.
     float ring=abs(r-.68);
     float arm=max(min(abs(p.x),abs(p.y)),abs(r-.90)-.19);
     float mark=min(min(ring,arm),r);
-    float3 ink=cursor.w>1.5?float3(1,.26,.06):(cursor.w>.5?float3(.05,1,.73):float3(1,.87,.22));
+    float button=fmod(cursor.w,10);
+    float3 ink=button>1.5?float3(1,.26,.06):(button>.5?float3(.05,1,.73):float3(1,.87,.22));
+    // On the flat screen the tens hold Shift, Alt or Ctrl, in the colours of
+    // the ring that the laser has in full VR.
+    [branch] if(panel.x<0) {
+        float key=floor(cursor.w/10);
+        float3 tone=key>2.5?float3(.06,.54,1):key>1.5?float3(.025,1,.065):float3(1,.66,.02);
+        if(button<.5) ink=key>.5?tone:float3(1,.95,.84);
+        if(key>.5) {
+            float band=abs(r-1.34);
+            col=lerp(col,float3(.003,.006,.012),1-smoothstep(.20,.26,band));
+            col=lerp(col,tone,1-smoothstep(.10,.15,band));
+        }
+    }
     col=lerp(col,float3(.003,.006,.012),1-smoothstep(.145,.21,mark));
     return lerp(col,ink,1-smoothstep(.04,.102,mark));
 }
@@ -353,11 +384,13 @@ float4 PS(Vertex v) : SV_Target {
         float2 p=.5+float2(dot(d,boardRight.xyz),-dot(d,boardUp.xyz));
         // The game's tooltip for the icon under the laser or gaze, above the
         // wheel at a readable size.
+        // The window over the wheel can be taller than wide.
+        float high=magic.z>0 && timer.w>=0?magic.w*surface.y/(magic.z*surface.x):1;
         [branch] if(t>0 && tip.z>0 && p.y<0) {
             float tall=tip.w*surface.y/max(tip.z*surface.x,.0000001);
             float wide=min(1.3,1.5/max(tall,.001));
-            float2 q=float2(.5+(p.x-.5)/wide,1+(p.y+.03)/(wide*tall));
-            if(all(q>=0) && all(q<=1)) return float4(liveImage.SampleLevel(linearClamp,tip.xy+q*tip.zw,0).rgb,1);
+            float2 q=float2(.5+(p.x-.5)/wide,1+(p.y*high+.03)/(wide*tall));
+            if(all(q>=0) && all(q<=1)) return float4(tipImage.SampleLevel(linearClamp,q,0).rgb,1);
         }
         // The read-only unit details sit beside the left portrait. Preserve
         // the game's aspect ratio and keep the clickable wheel at full size.
@@ -392,16 +425,16 @@ float4 PS(Vertex v) : SV_Target {
             if(magic.z>0) {
                 float2 at=magic.xy+p*magic.zw;
                 tint=liveImage.SampleLevel(linearClamp,at,0).rgb;
-                [branch] if(tip.z>0 && all(at>tip.xy-.004) && all(at<tip.xy+tip.zw+.004)) {
+                [branch] if(tipGone(at)) {
                     float4 kept=wheelImage.SampleLevel(linearClamp,p,0);
                     if(kept.a>0) tint=kept.rgb;
                 }
-                if(any(p<.008) || any(p>.992)) tint=float3(.26,.86,.71);
+                if(any(p*float2(1,high)<.008) || any((1-p)*float2(1,high)<.008)) tint=float3(.26,.86,.71);
             } else tint=menu.SampleLevel(linearClamp,float2(p.x,p.y*board.w),0).rgb;
-            float r=length((p-float2(boardRight.w,boardUp.w))*float2(magic.z>0?600:703,600));
+            float r=length((p-float2(boardRight.w,boardUp.w))*float2(magic.z>0?600:703,600*high));
             if(r<11) tint=r<7 ? float3(1,.8,.27) : float3(.003,.01,.01);
             if(timer.x>=0 && timer.y>=0 && magic.z>0) {
-                float2 offset=p-timer.xy;
+                float2 offset=(p-timer.xy)*float2(1,high);
                 float radius=length(offset);
                 if(timer.w>0 && abs(radius-.096)<.012) {
                     float phase=frac(atan2(offset.x,-offset.y)/6.2831853+1);
@@ -438,7 +471,7 @@ float4 PS(Vertex v) : SV_Target {
     // One perspective transform across the whole scene. A tilted frustum may
     // still overrun a corner. Use a subdued, blurred margin only outside it.
     float outside=max(abs(ndc.x),abs(ndc.y))-1;
-    float2 flat=.5+float2(.5,-.5)*(view-float2(0,coverage.z))/coverage.xy;
+    float2 flat=.5+float2(.5,-.5)*(view-float2(0,coverage.z))/(coverage.xy*layout.x);
     // Clamping the final terrain or HUD scanline stretches it into a
     // brown ribbon. Fade the lower seam and never extend that row.
     const float3 margin=float3(.003,.004,.006);

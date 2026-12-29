@@ -171,6 +171,28 @@ struct PartialControls {
     // holds the game's Speed-up camera key, Left Shift. Shift also queues
     // orders, so let go before any click, trigger or shortcut.
     bool fast=false;
+    // The game wants both clicks of a double-click on almost the same pixel.
+    // A laser never holds that still, so repeat the place of the first one.
+    struct Steady {
+        Pointer at{};
+        float since=9;
+        bool down=false,loose=false;
+        static bool close(Pointer a,Pointer b) {return std::abs(a.x-b.x)<=.016f && std::abs(a.y-b.y)<=.030f;}
+        Pointer hold(Pointer p,bool press,float dt) {
+            since+=dt;
+            const bool edge=press && !down;
+            down=press;
+            if(p.x<0) return p;
+            if(edge) {
+                loose=false;
+                if(!(at.x>=0 && since<.5f && close(p,at))) at=p;
+                since=0;
+            }
+            // A longer pull is a drag. Follow it as soon as it really moves.
+            if(press && !loose && (since>.35f || !close(p,at))) loose=true;
+            return press && !loose?at:p;
+        }
+    } steady;
     template<class Sink> void speed(Sink& m,bool wanted) {
         if(wanted==fast) return;
         if(m.sendShift(wanted)) fast=wanted;
@@ -242,6 +264,7 @@ struct PartialControls {
             pos.x=std::clamp(pos.x+velocity(r.x),.005f,.995f);
             pos.y=std::clamp(pos.y-velocity(r.y)*m.area.right/std::max(1L,m.area.bottom),.005f,.995f);
         }
+        if(m.stick) pos=steady.hold(pos,select && !order,dt);
         float pull=p.bLeftTrigger/255.f;
         bool allowMod=(!ctrl || mod.ctrl || multi) && (!alt || mod.alt || (grip && !multi));
         if(!allowMod && mod.requested) hand.stop(m);

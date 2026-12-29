@@ -36,12 +36,44 @@ Surface VS(Shape shape,uint id : SV_VertexID) {
     if(shape.extent<0) {o.normal=float3(uv,0);o.toEye=shape.z;}
     return o;
 }
+Texture2D mapPointer : register(t15);
+SamplerState window : register(s0);
 float4 ReticlePS(Surface v) : SV_Target {
     float2 xy=abs(v.normal.xy);
     float r=length(xy);
     float style=v.toEye.x;
+    [branch] if(style>6.5) {
+        float4 icon=mapPointer.SampleLevel(window,float2(.5,.5)+v.normal.xy*float2(.5,-.5),0);
+        clip(icon.a-.005);
+        return icon;
+    }
     float stroke=v.toEye.y;
     float l=max(xy.x,xy.y);
+    [branch] if(style>3.5) {
+        // The mark on the campaign map: a ring on the ground with four short
+        // arms towards the middle, and a dot which always faces the eye.
+        const float3 dark=float3(.004,.008,.014);
+        float2 g=fwidth(v.normal.xy);
+        float soft=max(length(g),1e-4);
+        if(style>5.5) {
+            float a=1-smoothstep(.95-soft,.95,r);
+            return float4(lerp(v.colour,dark,smoothstep(.56-soft,.56,r)),a);
+        }
+        float wide=.052*stroke;
+        float d=abs(r-.80);
+        // Shift, Alt and Ctrl colour the ring as they do elsewhere.
+        float key=v.toEye.z;
+        float3 tone=key>2.5?float3(.06,.54,1):key>1.5?float3(.025,1,.065):key>.5?float3(1,.84,.18):v.colour;
+        // Blocked: a cross instead of the arms.
+        float2 q=style>4.5?abs(float2(v.normal.x+v.normal.y,v.normal.x-v.normal.y))*.7071:xy;
+        float arm=max(min(q.x,q.y),max(.30-max(q.x,q.y),max(q.x,q.y)-(style>4.5?.80:.62)));
+        d=min(d,arm);
+        float edge=min(soft,wide);
+        float stripe=1-smoothstep(wide-edge*.5,wide+edge*.5,d);
+        float rim=1-smoothstep(wide+.045-edge*.5,wide+.045+edge*.5,d);
+        clip(rim-.02);
+        return float4(lerp(dark,tone,stripe),rim*lerp(.75,1,stripe));
+    }
     float sdf=style<.5 ? abs(r-.50) :
           style<1.5 ? max(min(xy.x,xy.y),max(.20-l,l-.60)) : 2;
     float radius=style>2.5?.29:style>1.5?.175:.105;
@@ -82,7 +114,6 @@ float4 MistPS(Surface v) : SV_Target {
 // A window onto the wheel, seen from outside. The ring has the colours of
 // the magic hourglass: slow smoke from black over dark teal to pale blue.
 Texture2D wheel : register(t0);
-SamplerState window : register(s0);
 float hash(float2 p) {
     float3 q=frac(p.xyx*float3(.1031,.1030,.0973));
     q+=dot(q,q.yzx+33.33);

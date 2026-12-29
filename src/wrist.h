@@ -4,7 +4,7 @@
 namespace bvr {
 enum class Command { None, Overview, Centre, Wider, Closer, Weaker, Stronger, Stereo, Quality, Roll, Fresh,
     CameraTab,ControllerTab,Cursor,Magic,Left,Right,AltLeft,AltRight,Modifier,Restore,Model,Radar,
-    LaserTab,Colour,Width,Range,Reticle,Pitch,Yaw,HandRoll,Opacity,HeadSelect,ResetLaser,PitchDown,YawDown,RollDown,HeadSmooth,AimSmooth,LockCards,ResetCards,GuideTab,ToggleVR,Detail,Filter,Compare,LiveLook,DebugTab,DebugItem,OptionsTab,FadeBar,AutoStart,BothEyes,LivePanels,GameMenu };
+    LaserTab,Colour,Width,Range,Reticle,Pitch,Yaw,HandRoll,Opacity,HeadSelect,ResetLaser,PitchDown,YawDown,RollDown,HeadSmooth,AimSmooth,LockCards,ResetCards,GuideTab,ToggleVR,Detail,Filter,Compare,LiveLook,DebugTab,DebugItem,OptionsTab,FadeBar,AutoStart,BothEyes,LivePanels,GameMenu,PlayUnit,SwordSwing };
 inline bool angleEdit(Command c) {
     return c==Command::Pitch || c==Command::Yaw || c==Command::HandRoll ||
            c==Command::PitchDown || c==Command::YawDown || c==Command::RollDown;
@@ -14,9 +14,11 @@ inline bool configure(Controls& c,Command command) {
         case Command::HeadSmooth:c.headSmooth=(c.headSmooth+1)%6;break;
         case Command::AimSmooth:c.aimSmooth=(c.aimSmooth+1)%6;break;
         case Command::LockCards:c.locked=!c.locked;break;
-        case Command::ResetCards:c.hud={};c.locked=true;break;
+        case Command::ResetCards:c.resetPanels();c.locked=true;break;
         case Command::FadeBar:c.fadeBar=!c.fadeBar;break;
         case Command::AutoStart:c.autoStart=!c.autoStart;break;
+        case Command::PlayUnit:c.playUnit=!c.playUnit;break;
+        case Command::SwordSwing:c.swordArm=!c.swordArm;break;
         case Command::Cursor:c.touch=!c.touch;break;
         case Command::Magic:c.magic=!c.magic;break;
         case Command::HeadSelect:
@@ -44,8 +46,9 @@ inline bool configure(Controls& c,Command command) {
         case Command::Modifier:c.modifier=c.modifier==Controls::Grip?Controls::None:Controls::Grip;break;
         case Command::Restore:{
             Controls defaults;
-            defaults.laser=c.laser;defaults.hud=c.hud;defaults.locked=c.locked;
+            defaults.laser=c.laser;defaults.hud=c.hud;defaults.away=c.away;defaults.map=c.map;defaults.locked=c.locked;
             defaults.fadeBar=c.fadeBar;defaults.autoStart=c.autoStart;
+            defaults.playUnit=c.playUnit;defaults.swordArm=c.swordArm;defaults.swordTilt=c.swordTilt;
             defaults.headSmooth=c.headSmooth;defaults.aimSmooth=c.aimSmooth;c=defaults;break;
         }
         default:return false;
@@ -75,8 +78,8 @@ struct Board {
         if(options) {
             static constexpr Command choices[5][2]={
                 {Command::FadeBar,Command::AutoStart},{Command::LockCards,Command::ResetCards},
-                {Command::Detail,Command::Filter},{Command::Stereo,Command::BothEyes},
-                {Command::LivePanels,Command::Radar}};
+                {Command::PlayUnit,Command::SwordSwing},{Command::Detail,Command::Filter},
+                {Command::LivePanels,Command::BothEyes}};
             return choices[row][col];
         }
         if(laser) {
@@ -182,6 +185,18 @@ struct Wrist {
     int orderRing=0;
     bool leftClick=false,rightClick=false,previousLeft=true,previousRight=true,cinemaTap=false;
     bool followTap=false;                 // Left grip + Menu: the unit camera
+    // One unit is under control. The sticks and buttons belong to it, so the
+    // wrist wheels, the maps and the grip chords stay away.
+    bool fighting=false;
+    XrAction pulseLeft{},pulseRight{};
+    void pulse(XrSession session,bool rightHand,float strength,float seconds) const {
+        const XrAction action=rightHand?pulseRight:pulseLeft;
+        if(!action || !ready) return;
+        XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};info.action=action;
+        XrHapticVibration shake{XR_TYPE_HAPTIC_VIBRATION};
+        shake.amplitude=std::clamp(strength,0.f,1.f);shake.duration=XrDuration(seconds*1e9);shake.frequency=XR_FREQUENCY_UNSPECIFIED;
+        xrApplyHapticFeedback(session,&info,reinterpret_cast<const XrHapticBaseHeader*>(&shake));
+    }
     bool bothDown=false;                  // Both sticks belong to Virtual Desktop
     XrTime hudSince=0;
     XrVector2f stickPos[2]{};
@@ -203,6 +218,8 @@ struct Wrist {
     XrTime menuSince=0;
     int item=-1;       // Shortcut tapped on the Debug page
     Pointer tip{};     // Icon under the laser or the gaze
+    Pointer tipHeld{}; // The same, over the gaps between icons
+    XrTime tipSeen=0,tipAimed=0;
     float travelSpeed() const {return leftClick && !bothDown && !open && leftGrip<=.50f ? 2.5f : 1.f;}
     void resetSticks() {stickReady[0]=stickReady[1]=sticksReady=false;}
     XrPosef grips[2]{};
@@ -270,7 +287,7 @@ struct Wrist {
         strcpy_s(ci.actionSetName,"battlefield");
         strcpy_s(ci.localizedActionSetName,"WH3VR - Gaze of the Gods");
         if(!ok(xrCreateActionSet(instance,&ci,&set))) return false;
-        XrActionSuggestedBinding bindings[17]{};
+        XrActionSuggestedBinding bindings[19]{};
         uint32_t count=0;
         auto bind=[&](XrAction& action,const char* name,const char* label,XrActionType type,const char* path) {
             XrActionCreateInfo ai{XR_TYPE_ACTION_CREATE_INFO};
@@ -299,7 +316,9 @@ struct Wrist {
            !bind(orderButton,"order_a","Order with A",XR_ACTION_TYPE_BOOLEAN_INPUT,"/user/hand/right/input/a/click") ||
            !bind(hudStick,"hud_stick","Hold full HUD",XR_ACTION_TYPE_BOOLEAN_INPUT,"/user/hand/right/input/thumbstick/click") ||
            !bind(rightB,"button_b","Select or drag",XR_ACTION_TYPE_BOOLEAN_INPUT,"/user/hand/right/input/b/click") ||
-           !bind(menuButton,"game_menu","Game menu",XR_ACTION_TYPE_BOOLEAN_INPUT,"/user/hand/left/input/menu/click")) return false;
+           !bind(menuButton,"game_menu","Game menu",XR_ACTION_TYPE_BOOLEAN_INPUT,"/user/hand/left/input/menu/click") ||
+           !bind(pulseLeft,"pulse_left","Left vibration",XR_ACTION_TYPE_VIBRATION_OUTPUT,"/user/hand/left/output/haptic") ||
+           !bind(pulseRight,"pulse_right","Right vibration",XR_ACTION_TYPE_VIBRATION_OUTPUT,"/user/hand/right/output/haptic")) return false;
         profile.countSuggestedBindings=count;profile.suggestedBindings=bindings;
         if(!ok(xrSuggestInteractionProfileBindings(instance,&profile))) return false;
         XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
@@ -326,6 +345,7 @@ struct Wrist {
         repeating=Command::None;
         aimValid=select=order=modifier=magic=awayRequired=false;glance=0;
         tracked[0]=tracked[1]=mapVisible=false;mapGlance=0;cast=0;dwell={};
+        tip=tipHeld={};tipSeen=tipAimed=0;
     }
     static float axis(float x) {
         return std::copysign(std::clamp((std::abs(x)-.25f)/.75f,0.f,1.f),x);
@@ -368,16 +388,17 @@ struct Wrist {
             if(menuHeld) menuHeld=false;
             else if(open) {open=false;awayRequired=true;}
             else if(squeeze(leftSqueeze)>.50f) followTap=true;
+            else if(fighting) menuTap=true;
             else {menuTap=menuHeld=true;menuStays=false;menuSince=time;}
         }
         xDown=button(leftX);
         aDown=button(orderButton);bDown=button(rightB);yDown=button(leftY);
         leftPull=squeeze(leftTrigger);leftGrip=squeeze(leftSqueeze);
         // Always reserve the physical grip chord, even after a stick-role remap.
-        if(leftEdge && leftGrip>.50f) return Command::ToggleVR;
+        if(leftEdge && leftGrip>.50f && !fighting) return Command::ToggleVR;
         // Latch Y at press time. Releasing grip before Y cannot open the menu.
         if(!flatScreen && yDown && !wasY && !leftEdge && !rightClick) {
-            if(leftGrip>.50f) cinemaTap=!open && !xDown;
+            if(leftGrip>.50f && !fighting) cinemaTap=!open && !xDown;
             else {
                 open=!open;armed=magic=false;resetSticks();glance=0;awayRequired=true;
             }
@@ -406,7 +427,7 @@ struct Wrist {
         // Latch the role on the down edge. Releasing the modifier first
         // must never flash the HUD or send another Tab.
         if(!rightClick || open) {hudHold=false;hudSince=0;}
-        if(stickEdge && !held && !select && !order) {
+        if(stickEdge && !held && !select && !order && !fighting) {
             mapTap=leftGrip>.50f;
             if(!mapTap) hudSince=time;
         }
@@ -434,7 +455,7 @@ struct Wrist {
         }
         bool moving=travel.x || travel.y || rotateStick.x || rotateStick.y;
         tracked[0]=locate(grip,left,grips[0]);tracked[1]=locate(rightGrip,rightHand,grips[1]);
-        const bool idle=!open && !xDown && !rightClick && !leftEdge && !cinemaTap && !moving && !order;
+        const bool idle=!fighting && !open && !xDown && !rightClick && !leftEdge && !cinemaTap && !moving && !order;
         const bool released=!held && !select && leftPull<.15f;
         // Both wrists must be raised together in the forward field of view.
         // Relax the limits after opening so small tremors don't rewind the scroll.
@@ -495,7 +516,7 @@ struct Wrist {
         for(int i=0;i<2;i++) {
             auto& p=portals[i];
             const auto& map=i?spells:portrait;
-            const bool shown=tracked[i] && cfg.magic && cfg.touch && !open && !magic && !mapVisible && !flatScreen;
+            const bool shown=!fighting && tracked[i] && cfg.magic && cfg.touch && !open && !magic && !mapVisible && !flatScreen;
             if(tracked[i]) p.place=portalAt(grips[i]);
             p.filled=map.valid();
             if(p.filled) p.crop=map;
@@ -517,7 +538,10 @@ struct Wrist {
             visible=true;panel=boards[choice];
             crop=abilities?portrait:spells;
             info=abilities?stats:UnitInfo{};
-            panel.right=panel.right.unit()*.24f;panel.up=panel.up.unit()*.24f;
+            // A taller window grows upwards. The wheel itself keeps its place.
+            const float tall=crop.tall();
+            panel.right=panel.right.unit()*.24f;panel.up=panel.up.unit()*(.24f*tall);
+            panel.origin=panel.origin+panel.up*(.5f-.5f/tall);
         }
         if(bDown) pull=1.f;
         if(!open || !visible || pull<.3f) repeating=Command::None;
@@ -531,6 +555,7 @@ struct Wrist {
             rayStart=vec(aims[hand].position);ray=head(aims[hand].orientation).forward;
             aimFilter.apply(rayStart,ray,time,cfg.aimSmooth,true);
         } else aimFilter={};
+        if(!magic) {tipHeld={};tipAimed=0;}
         if(!visible || mapVisible) {armed=false;return Command::None;}
         if(aimValid) panel.aim(rayStart,ray);
         if(magic) {
@@ -545,11 +570,22 @@ struct Wrist {
             else if(armed && press && aimValid && (abilities || !select)) {cast=int(spell.button);armed=false;}
             else if(!aimValid || press || select) armed=false;
             // The tooltip follows the laser, or the gaze if the laser is away.
-            if(aimValid) tip=crop.peek(panel.u,panel.v);
-            if(tip.x<0) {
-                Board gaze=panel;gaze.aim(viewer,look);
-                tip=crop.peek(gaze.u,gaze.v,1.15f);
+            // While the laser is on the wheel, a glance at another icon must
+            // not take over, or two tooltips would replace each other for ever.
+            const bool here=aimValid && panel.u>=0 && panel.u<1 && panel.v>=0 && panel.v<1;
+            if(here) {
+                tip=crop.peek(panel.u,panel.v);
+                if(tip.x<0) tip=crop.stay(tipHeld,panel.u,panel.v,1.5f);
+                if(tip.x>=0) tipAimed=time;
             }
+            if(tip.x<0 && (!here || time-tipAimed>450000000)) {
+                Board gaze=panel;gaze.aim(viewer,look);
+                tip=crop.stay(tipHeld,gaze.u,gaze.v,1.5f);
+                if(tip.x<0) tip=crop.peek(gaze.u,gaze.v,1.15f);
+            }
+            if(tip.x>=0) {tipHeld=tip;tipSeen=time;}
+            else if(tipHeld.x>=0 && time-tipSeen<250000000) tip=tipHeld;
+            else tipHeld={};
             if(cfg.dwell && free && !cast) {
                 Board gaze=panel;gaze.aim(viewer,look);
                 auto focus=crop.target(gaze.u,gaze.v);

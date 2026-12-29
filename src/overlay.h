@@ -61,6 +61,7 @@ struct Overlay {
     float height=0;
     ULONGLONG until=0;
     char notice[96]{};
+    bool fighting=false;     // The guide shows the buttons of unit control
     std::string key;
     static constexpr int banner=80;
     void show(const char* format,...) {
@@ -232,7 +233,7 @@ struct Overlay {
                     label(x+Board::tile-90,y,84,Board::listPitch-2,19,gold,value,DT_RIGHT);
                 }
                 box(34,743,w-68,2,bronze);
-                label(20,748,w-40,58,*status?24:20,*status?gold:ivory,*status?status:"Insert (or left grip + Menu) needs a selected unit. Right stick sets the height.");
+                label(20,748,w-40,58,*status?24:20,*status?gold:ivory,*status?status:"Insert needs a selected unit. The right stick then sets the height.");
             } else if(panel.guide) {
                 // Both controllers as the player sees them, with a line from
                 // every button to its job. Jobs that need the left grip stand
@@ -243,11 +244,26 @@ struct Overlay {
                 char walk[40],turn[40],walkHeld[40],turnHeld[40];
                 sprintf_s(walk,"%s",c.role(c.left));sprintf_s(turn,"%s",c.role(c.right));
                 sprintf_s(walkHeld,"(%s)",c.role(c.altLeft));sprintf_s(turnHeld,"(%s)",c.role(c.altRight));
-                const Entry lists[2][7]={{
+                const Entry unitLists[2][7]={{
+                    {ControllerPicture::Stick,"Thumbstick","Walk where you look",""},
+                    {ControllerPicture::Stick,"Press thumbstick","Sprint on / off",""},
+                    {ControllerPicture::Upper,"Y button","This VR menu",""},
+                    {ControllerPicture::System,"Menu button","Fly / land","(Leave the unit)"},
+                    {ControllerPicture::Lower,"X button","Hold: R stick picks","trigger casts"},
+                    {ControllerPicture::Grip,"Left grip","Block and parry","( ) with a button"},
+                    {ControllerPicture::Trigger,"Left trigger","Lock on",""}},{
+                    {ControllerPicture::Stick,"Thumbstick","Turn, nearer, further",""},
+                    {ControllerPicture::Stick,"Press thumbstick","First / third person",""},
+                    {ControllerPicture::Upper,"B button","Melee / ranged",""},
+                    {ControllerPicture::System,"Meta button","Quest home",""},
+                    {ControllerPicture::Lower,"A button","Jump attack",""},
+                    {ControllerPicture::Grip,"Swing the hand","Strike with the sword",""},
+                    {ControllerPicture::Trigger,"Right trigger","Strike, fire, cast",""}}};
+                const Entry battleLists[2][7]={{
                     {ControllerPicture::Stick,"Thumbstick",walk,modifies?walkHeld:""},
                     {ControllerPicture::Stick,"Press thumbstick","Hold to move faster","(VR on / off)"},
                     {ControllerPicture::Upper,"Y button","This VR menu","(Hide the HUD)"},
-                    {ControllerPicture::System,"Menu button","Show ranges (Space)","(Unit camera)"},
+                    {ControllerPicture::System,"Menu button","Show ranges (Space)",c.playUnit?"(Control the unit)":"(Unit camera)"},
                     {ControllerPicture::Lower,"X button","Hold to add units",""},
                     {ControllerPicture::Grip,"Left grip","Hold for the jobs","in ( )"},
                     {ControllerPicture::Trigger,"Left trigger","Queue orders / cast","(Alt orders)"}},{
@@ -258,6 +274,7 @@ struct Overlay {
                     {ControllerPicture::Lower,"A button","Order / drag",""},
                     {ControllerPicture::Grip,"Right grip","Order / drag",""},
                     {ControllerPicture::Trigger,"Right trigger","Select / drag",""}}};
+                const auto& lists=fighting?unitLists:battleLists;
                 constexpr int first=108,step=80,labelWide=206,art=152,below=592;
                 const int artX[2]={Board::margin+labelWide+8,w-20-labelWide-8-ControllerPicture::width};
                 auto stroke=[&](std::initializer_list<POINT> at,COLORREF col,int wide) {
@@ -304,8 +321,9 @@ struct Overlay {
                     }
                 }
                 box(34,732,w-68,2,bronze);
-                label(16,738,w-32,30,20,grip,"Hold the left grip for every command in ( )     Exit menu: Y, then Game menu");
-                label(16,772,w-32,34,18,ivory,c.touch?"Look at a blue wrist ring: abilities (left), magic (right)   Both hands up: minimap   X + number: group":"Mouse active     /     Controllers > Cursor for Touch");
+                label(16,738,w-32,30,20,grip,fighting?"Raise the sword and hold it for a moment: the next blow is a heavy one":
+                    "Hold the left grip for every command in ( )     Exit menu: Y, then Game menu");
+                label(16,772,w-32,34,18,ivory,fighting?"Sword across your face: guard   /   In ranged mode and for spells the right hand aims":c.touch?"Look at a blue wrist ring: abilities (left), magic (right)   Both hands up: minimap   X + number: group":"Mouse active     /     Controllers > Cursor for Touch");
             } else {
             const char* titles[]={"Full HUD","Recenter","Zoom out","Zoom in","Depth -","Depth +",
                                   "Stereo mode",s.eyePercent==40?"Eye output   /   Test":"Eye output","Head roll",s.paired()?"Rolling refresh":"Steady refresh","Head smoothing","Pointer smoothing"};
@@ -313,12 +331,12 @@ struct Overlay {
                                    "Held  /  Left stick","Held  /  Right stick","Hands","Minimap","Head smoothing","Pointer smoothing"};
             const char* roles[]={c.touch?"Touch":"Mouse",c.magic?"On":"Off",c.role(c.left),c.role(c.right),c.mod(),!c.dwell?"Off":!c.magic||!c.touch?"Paused":"On  /  1 sec",
                                  c.role(c.altLeft),c.role(c.altRight),c.model==Controls::Quest?"Quest":c.model==Controls::Bones?"Skeleton":"Hidden",c.radar?"Both hands":"Off",c.strengths[c.headSmooth],c.strengths[c.aimSmooth]};
-            const char* choiceTitles[]={"Unit card bar","Start battles in","HUD layout","Reset HUD","Scene detail","Scene filter",
-                                        "Stereo mode","Both eyes every frame","HUD in Paired","Minimap","Head smoothing","Pointer smoothing"};
+            const char* choiceTitles[]={"Unit card bar","Start battles in","HUD layout","Reset HUD","L grip + Menu","Sword swings",
+                                        "Scene detail","Scene filter","HUD in Paired","Both eyes every frame","Head smoothing","Pointer smoothing"};
             const char* choiceValues[]={c.fadeBar?"See-through when idle":"Always solid",c.autoStart?"VR":"Desktop",
-                                        c.locked?"Locked":"Unlocked","Size + position",Settings::modes[s.detail],s.clean?"On":"Off",
-                                        stereo(s,depth),s.syncEyes==1?"Steady edges":s.syncEyes?"Full motion":"Off",s.liveHud?"Flat and live":"In the 3D picture",
-                                        c.radar?"Both hands":"Off",c.strengths[c.headSmooth],c.strengths[c.aimSmooth]};
+                                        c.locked?"Locked":"Unlocked","Size + position",c.playUnit?"Control the unit":"Unit camera only",c.swordArm?"Motion controlled":"Trigger only",
+                                        Settings::modes[s.detail],s.clean?"On":"Off",s.liveHud?"Flat and live":"In the 3D picture",
+                                        s.syncEyes==1?"Steady edges":s.syncEyes?"Full motion":"Off",c.strengths[c.headSmooth],c.strengths[c.aimSmooth]};
             const auto& l=c.laser;
             const char* beamTitles[]={"Laser colour","Beam width","Range","Reticle","Model pitch","Model yaw",
                                        "Model roll","Ghost opacity","Reset visuals","Reset controls","Head smoothing","Pointer smoothing"};
@@ -402,6 +420,7 @@ struct Overlay {
     bool update(ID3D11Device* device,ID3D11DeviceContext* ctx,const Wrist& wrist,Pose viewer,
                 const Settings& s,XrExtent2Di extent,bool depth) {
         height=0;crop={};radar={};stats={};dwell={};
+        if(fighting!=wrist.fighting) {fighting=wrist.fighting;key.clear();}
         if(wrist.mapVisible && wrist.visible && wrist.mapCrop.valid()) {
             height=1;panel=wrist.panel;radar=wrist.mapCrop;reveal=wrist.reveal;return true;
         }
