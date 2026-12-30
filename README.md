@@ -32,9 +32,7 @@ So far it has only been tested on **one PC with a Quest 3 and Virtual Desktop**,
 <img width="1237" height="1075" alt="image" src="https://github.com/user-attachments/assets/d2d946e2-128c-4525-8e96-3bbf0d4071d4" />
 Windows may warn you because the installer is not signed: choose **More info > Run anyway** if you are happy to. It downloads nothing and does not change the game's own files. All the source is on this page, and each release lists a SHA-256 checksum.
 
-
-
-New in Beta 0.47.1
+## New in Beta 0.47.1
 
 Individual unit controls in 3D VR with motion activated attacks/blocking:
 
