@@ -35,10 +35,12 @@ Windows may warn you because the installer is not signed: choose **More info > R
 
 
 New in Beta 0.47.1
+
 Individual unit controls in 3D VR with motion activated attacks/blocking:
 
 <img width="3540" height="1971" alt="image" src="https://github.com/user-attachments/assets/a584ff07-c8ec-48f3-8fc8-382393351478" />
 Requires these mods:
+
 
 <img width="731" height="170" alt="image" src="https://github.com/user-attachments/assets/d9ef8e20-e551-4880-877f-c37fc8599311" />
 
