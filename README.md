@@ -31,6 +31,9 @@ So far it has only been tested on **one PC with a Quest 3 and Virtual Desktop**,
 4. In the game's graphics settings use DirectX 11 and turn HDR off.
 <img width="1237" height="1075" alt="image" src="https://github.com/user-attachments/assets/d2d946e2-128c-4525-8e96-3bbf0d4071d4" />
 
+New in Beta 0.47.1 Individual unit controls in 3D VR with motion activated attacks/blocking:
+
+<img width="3540" height="1971" alt="image" src="https://github.com/user-attachments/assets/a584ff07-c8ec-48f3-8fc8-382393351478" />
 
 Windows may warn you because the installer is not signed: choose **More info > Run anyway** if you are happy to. It downloads nothing and does not change the game's own files. All the source is on this page, and each release lists a SHA-256 checksum.
 
